@@ -257,9 +257,9 @@ export const SCENARIOS: Scenario[] = [
   {
     id: "edge-queue",
     label: "Through the edge queue",
-    description: "Captured by the Cloudflare Worker (202), then delivered by the queue consumer; the sender waits for the stored result.",
+    description: "Captured by the Cloudflare Worker (202), then delivered by the queue consumer; the sender waits for the stored result. If the queue is down the Worker delivers directly (200).",
     needsEdge: true,
-    build: (seed) => [{ ...tive("queued at the edge", base(seed), { http: [202], status: "accepted" }), viaEdge: true }],
+    build: (seed) => [{ ...tive("queued at the edge", base(seed), { http: [202, 200], status: "accepted" }), viaEdge: true }],
   },
 ];
 
