@@ -10,7 +10,8 @@ A web app that generates Tive webhook payloads, sends them to the [PAXAFE integr
 |---|---|
 | **Samples** | The 13 payloads provided with the exercise. Load one into the editor, edit it, send it, or send all 13 in order. |
 | **Generate** | A realistic reading from a simulated fleet (8 trackers, 10 US facilities, 4 temperature profiles: 2–8 °C, frozen, room temperature, LN2 cryo). |
-| **Edge cases** | 16 scenarios, each with the response a correct integration should give (HTTP code, ingest status, issue code). Responses are checked automatically: **✓ expected / ✗ unexpected**. |
+| **Edge cases** | 19 scenarios, each with the response a correct integration should give (HTTP code, ingest status, issue code). Responses are checked automatically: **✓ expected / ✗ unexpected**. |
+| **Logger (2nd provider)** | Uploads from a passive data logger (time series, °F, serial-number identity), sent to `/api/webhook/elpro` to exercise the API's multi-provider adapters. **Re-upload memory** re-sends all earlier rows plus new ones, as real loggers do; only the new rows should be stored. |
 | **Journey** | A device travelling a lane at a chosen interval, with injected temperature excursions. Sent one at a time or as a single batch request. |
 | **Load test** | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99, and counts by HTTP code and ingest status. |
 
@@ -18,7 +19,8 @@ Every response appears in the log with HTTP code, ingest status, latency, issues
 
 ### Edge-case scenarios
 
-Valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · impossible travel (LA → Boston in 30 min) · no Location block · truncated JSON (400) · wrong API key (401).
+Tive: valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · impossible travel (LA → Boston in 30 min) · no Location block · truncated JSON (400) · wrong API key (401).
+Passive logger: 12-row upload → 12 readings · re-upload of 8 old + 4 new rows → exactly 4 stored · start time without a UTC offset (422).
 
 Each scenario run uses a new, never-seen device, so scenarios can't interfere with each other or with earlier traffic.
 
@@ -34,11 +36,11 @@ Each scenario run uses a new, never-seen device, so scenarios can't interfere wi
 
 ```bash
 npm install
-cp .env.example .env.local   # INTEGRATION_API_URL=http://localhost:3100, INTEGRATION_API_KEY=<key from the API>
+cp .env.example .env.local   # INTEGRATION_API_URL=http://localhost:3100, INTEGRATION_API_KEY=<key scoped to Tive,Elpro>
 npm run dev -- -p 3200
 ```
 
-Start the integration API first (see its README). `npm run apikey:create -- "Mock sender"` prints a key.
+Start the integration API first (see its README). `npm run apikey:create -- "Mock sender" --providers Tive,Elpro` prints a key.
 
 ## Tests
 

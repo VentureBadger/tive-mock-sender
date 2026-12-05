@@ -1,4 +1,5 @@
 import { createRng, FLEET, generateJourney, PLACES, type TivePayload } from "./generator";
+import { generateLoggerUpload, nextUpload } from "./logger";
 
 /**
  * Edge-case scenarios. Each one sends one or more requests and states the
@@ -7,8 +8,8 @@ import { createRng, FLEET, generateJourney, PLACES, type TivePayload } from "./g
  */
 
 export type Step =
-  | { kind: "json"; label: string; payload: unknown; expect: Expectation }
-  | { kind: "raw"; label: string; body: string; expect: Expectation };
+  | { kind: "json"; label: string; payload: unknown; expect: Expectation; provider?: "tive" | "elpro" }
+  | { kind: "raw"; label: string; body: string; expect: Expectation; provider?: "tive" | "elpro" };
 
 export interface Expectation {
   /** Accepted HTTP status codes. */
@@ -17,6 +18,8 @@ export interface Expectation {
   status?: string;
   /** Issue code that should be reported. */
   issue?: string;
+  /** Number of readings in the response that should have been newly stored. */
+  inserted?: number;
 }
 
 export interface Scenario {
@@ -205,6 +208,49 @@ export const SCENARIOS: Scenario[] = [
     ],
   },
   {
+    id: "logger-upload",
+    label: "Logger upload (2nd provider)",
+    description: "Passive logger, °F channel, 12 rows in one upload → 12 readings via /api/webhook/elpro.",
+    build: (seed) => [
+      {
+        kind: "json",
+        provider: "elpro",
+        label: "12-row upload",
+        payload: generateLoggerUpload({ seed, readings: 12, unit: "°F", excursionRate: 0 }),
+        expect: { http: [200], status: "accepted", inserted: 12 },
+      },
+    ],
+  },
+  {
+    id: "logger-overlap",
+    label: "Logger re-uploads its memory",
+    description: "Second upload repeats 8 old rows and adds 4 new: only the 4 new ones are stored.",
+    build: (seed) => {
+      const first = generateLoggerUpload({ seed, readings: 8, excursionRate: 0 });
+      const second = nextUpload(first, 4, seed + 1);
+      return [
+        { kind: "json", provider: "elpro", label: "first upload (8 rows)", payload: first, expect: { http: [200], status: "accepted", inserted: 8 } },
+        {
+          kind: "json",
+          provider: "elpro",
+          label: "second upload (8 old + 4 new)",
+          payload: second,
+          expect: { http: [200], status: "accepted", issue: "READING_ALREADY_EXISTS", inserted: 4 },
+        },
+      ];
+    },
+  },
+  {
+    id: "logger-naive-time",
+    label: "Logger time without offset",
+    description: "series.start has no UTC offset: ambiguous on a cross-timezone lane, so rejected.",
+    build: (seed) => {
+      const u = generateLoggerUpload({ seed, readings: 4 });
+      u.series.start = u.series.start.slice(0, 19);
+      return [{ kind: "json", provider: "elpro", label: "naive timestamp", payload: u, expect: { http: [422], status: "rejected", issue: "INVALID_TIMESTAMP" } }];
+    },
+  },
+  {
     id: "bad-auth",
     label: "Wrong API key",
     description: "Sent with an invalid key (handled by the send route when this scenario runs).",
@@ -214,8 +260,11 @@ export const SCENARIOS: Scenario[] = [
 
 export function meetsExpectation(expect: Expectation, httpStatus: number, body: unknown): boolean {
   if (!expect.http.includes(httpStatus)) return false;
-  const b = (body ?? {}) as { status?: string; issues?: { code: string }[] };
+  const b = (body ?? {}) as { status?: string; issues?: { code: string }[]; readings?: { sensor: { outcome: string } }[] };
   if (expect.status && b.status !== expect.status) return false;
   if (expect.issue && !(b.issues ?? []).some((i) => i.code === expect.issue)) return false;
+  if (expect.inserted !== undefined && (b.readings ?? []).filter((r) => r.sensor.outcome === "inserted").length !== expect.inserted) {
+    return false;
+  }
   return true;
 }

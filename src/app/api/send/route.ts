@@ -1,12 +1,12 @@
-import { sendToWebhook } from "@/lib/target";
+import { PROVIDERS, sendToWebhook, type ProviderSlug } from "@/lib/target";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 export const maxDuration = 30;
 
-/** POST { body: string, invalidKey?: boolean } -> forwards body verbatim to the integration webhook. */
+/** POST { body: string, provider?: "tive"|"elpro", invalidKey?: boolean } -> forwards body verbatim to the integration webhook. */
 export async function POST(req: Request) {
-  let input: { body?: unknown; invalidKey?: unknown };
+  let input: { body?: unknown; invalidKey?: unknown; provider?: unknown };
   try {
     input = await req.json();
   } catch {
@@ -18,5 +18,9 @@ export async function POST(req: Request) {
   if (input.body.length > 1_000_000) {
     return Response.json({ error: "body too large (1 MB max)" }, { status: 413 });
   }
-  return Response.json(await sendToWebhook(input.body, { invalidKey: input.invalidKey === true }));
+  const provider = (input.provider ?? "tive") as ProviderSlug;
+  if (!PROVIDERS.includes(provider)) {
+    return Response.json({ error: `provider must be one of ${PROVIDERS.join(", ")}` }, { status: 400 });
+  }
+  return Response.json(await sendToWebhook(input.body, { invalidKey: input.invalidKey === true, provider }));
 }

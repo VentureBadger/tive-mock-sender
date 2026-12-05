@@ -19,12 +19,19 @@ export interface SendResult {
 }
 
 /** POST a raw body to the webhook, timing the round trip. Network failures are reported, not thrown. */
-export async function sendToWebhook(body: string, opts: { invalidKey?: boolean; requestId?: string } = {}): Promise<SendResult> {
+/** Provider endpoints this sender may post to. */
+export const PROVIDERS = ["tive", "elpro"] as const;
+export type ProviderSlug = (typeof PROVIDERS)[number];
+
+export async function sendToWebhook(
+  body: string,
+  opts: { invalidKey?: boolean; requestId?: string; provider?: ProviderSlug } = {},
+): Promise<SendResult> {
   const { url, key } = target();
   const sentAt = new Date().toISOString();
   const started = performance.now();
   try {
-    const res = await fetch(`${url}/api/webhook/tive`, {
+    const res = await fetch(`${url}/api/webhook/${opts.provider ?? "tive"}`, {
       method: "POST",
       headers: {
         "content-type": "application/json",

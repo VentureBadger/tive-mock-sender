@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import samples from "@/data/sample-tive-payloads.json";
 import { FLEET, generateJourney, generatePayload, PLACES, PROFILES } from "@/lib/generator";
+import { generateLoggerUpload, nextUpload, type LoggerUpload } from "@/lib/logger";
 import { meetsExpectation, SCENARIOS, type Expectation, type Scenario } from "@/lib/scenarios";
 
 /* --------------------------------- types --------------------------------- */
@@ -24,9 +25,12 @@ interface SendResult {
   error?: string;
 }
 
+type Provider = "tive" | "elpro";
+
 interface LogEntry extends SendResult {
   id: number;
   label: string;
+  provider: Provider;
   group?: string;
   request: string;
   expect?: Expectation;
@@ -36,6 +40,7 @@ interface LogEntry extends SendResult {
 interface EventRow {
   id: string;
   received_at: string;
+  provider: string;
   status: string;
   device_imei: string | null;
   device_name: string | null;
@@ -57,7 +62,7 @@ interface LoadStats {
   errors: string[];
 }
 
-type Tab = "samples" | "generate" | "scenarios" | "journey" | "load";
+type Tab = "samples" | "generate" | "scenarios" | "journey" | "logger" | "load";
 
 let nextId = 1;
 const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
@@ -106,13 +111,18 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
     void refreshEvents();
   }, [checkHealth, refreshEvents]);
 
-  async function send(label: string, body: string, opts: { invalidKey?: boolean; expect?: Expectation; group?: string } = {}) {
+  async function send(
+    label: string,
+    body: string,
+    opts: { invalidKey?: boolean; expect?: Expectation; group?: string; provider?: Provider } = {},
+  ) {
+    const provider = opts.provider ?? "tive";
     let result: SendResult;
     try {
       const res = await fetch("/api/send", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ body, invalidKey: opts.invalidKey }),
+        body: JSON.stringify({ body, invalidKey: opts.invalidKey, provider }),
       });
       result = await res.json();
       if (!res.ok) result = { http_status: 0, latency_ms: 0, request_id: null, response: result, sent_at: new Date().toISOString(), error: "Sender rejected the request" };
@@ -123,6 +133,7 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
       ...result,
       id: nextId++,
       label,
+      provider,
       group: opts.group,
       request: body,
       expect: opts.expect,
@@ -148,7 +159,12 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
     let allPass = true;
     for (const step of steps) {
       const body = step.kind === "raw" ? step.body : JSON.stringify(step.payload);
-      const entry = await send(`${s.label}: ${step.label}`, body, { expect: step.expect, invalidKey: s.id === "bad-auth", group: s.id });
+      const entry = await send(`${s.label}: ${step.label}`, body, {
+        expect: step.expect,
+        invalidKey: s.id === "bad-auth",
+        group: s.id,
+        provider: step.provider,
+      });
       allPass &&= entry.pass === true;
     }
     return allPass;
@@ -199,6 +215,7 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
                 ["generate", "Generate"],
                 ["scenarios", "Edge cases"],
                 ["journey", "Journey"],
+                ["logger", "Logger (2nd provider)"],
                 ["load", "Load test"],
               ] as [Tab, string][]
             ).map(([id, label]) => (
@@ -249,6 +266,14 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
                   if (asBatch) await send(`${label} (batch of ${payloads.length})`, JSON.stringify(payloads), { group: "journey" });
                   else for (const [i, p] of payloads.entries()) await send(`${label} ${i + 1}/${payloads.length}`, JSON.stringify(p), { group: "journey" });
                 })
+              }
+            />
+          )}
+          {tab === "logger" && (
+            <LoggerTab
+              busy={busy !== null}
+              onSend={(upload, label) =>
+                withBusy("logger", async () => void (await send(label, JSON.stringify(upload), { provider: "elpro", group: "logger" })))
               }
             />
           )}
@@ -492,6 +517,84 @@ function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: unknown[], as
   );
 }
 
+function LoggerTab({ busy, onSend }: { busy: boolean; onSend: (u: LoggerUpload, label: string) => void }) {
+  const [profile, setProfile] = useState(PROFILES[0].id);
+  const [readings, setReadings] = useState(24);
+  const [interval, setInterval_] = useState(15);
+  const [unit, setUnit] = useState<"°C" | "°F">("°F");
+  const [extra, setExtra] = useState(6);
+  const [last, setLast] = useState<LoggerUpload | null>(null);
+
+  return (
+    <div className="tab-body">
+      <p className="muted small">
+        A second, very different provider, showing the API&apos;s adapter design: a passive data logger that uploads a
+        whole time series at once (serial number instead of IMEI, per-channel units, explicit UTC offsets, location only
+        at upload). Sent to <code>/api/webhook/elpro</code>. The format is illustrative, defined by the API&apos;s adapter.
+      </p>
+      <div className="form">
+        <label>
+          Profile
+          <select value={profile} onChange={(e) => setProfile(e.target.value as typeof profile)}>
+            {PROFILES.map((p) => <option key={p.id} value={p.id}>{p.label}</option>)}
+          </select>
+        </label>
+        <label>
+          Rows
+          <input type="number" min={1} max={2000} value={readings} onChange={(e) => setReadings(Number(e.target.value))} />
+        </label>
+        <label>
+          Interval (min)
+          <input type="number" min={1} max={1440} value={interval} onChange={(e) => setInterval_(Number(e.target.value))} />
+        </label>
+        <label>
+          Temperature unit
+          <select value={unit} onChange={(e) => setUnit(e.target.value as "°C" | "°F")}>
+            <option>°F</option>
+            <option>°C</option>
+          </select>
+        </label>
+      </div>
+      <div className="row">
+        <button
+          className="primary"
+          disabled={busy}
+          onClick={() => {
+            const u = generateLoggerUpload({
+              seed: Date.now(),
+              profile: PROFILES.find((p) => p.id === profile),
+              readings: Math.min(Math.max(readings, 1), 2000),
+              intervalMin: Math.max(interval, 1),
+              unit,
+            });
+            setLast(u);
+            onSend(u, `Logger ${u.loggerSerial}: ${u.series.values.length} rows`);
+          }}
+        >
+          New logger upload
+        </button>
+        <label className="row small">
+          then re-upload with
+          <input type="number" min={1} max={500} value={extra} style={{ width: 64 }} onChange={(e) => setExtra(Number(e.target.value))} />
+          new rows
+        </label>
+        <button
+          className="ghost"
+          disabled={busy || !last}
+          onClick={() => {
+            const u = nextUpload(last!, Math.max(extra, 1));
+            setLast(u);
+            onSend(u, `Logger ${u.loggerSerial}: re-upload, ${u.series.values.length} rows (${extra} new)`);
+          }}
+        >
+          Re-upload memory
+        </button>
+      </div>
+      <p className="muted small">Loggers typically re-send their whole memory, so a correct integration stores only the new rows.</p>
+    </div>
+  );
+}
+
 function LoadTab({ busy, setBusy, onDone }: { busy: boolean; setBusy: (b: string | null) => void; onDone: () => void }) {
   const [count, setCount] = useState(100);
   const [concurrency, setConcurrency] = useState(10);
@@ -582,8 +685,7 @@ function LogItem({ entry }: { entry: LogEntry }) {
     results?: { status: string; issues: Issue[] }[];
     summary?: Record<string, number>;
     message?: string;
-    sensor?: { stored: boolean; data: unknown };
-    location?: { stored: boolean; data: unknown };
+    readings?: { sensor: { stored: boolean; outcome: string }; location: { stored: boolean; outcome: string } }[];
   };
   const issues = body.issues ?? [];
 
@@ -592,6 +694,7 @@ function LogItem({ entry }: { entry: LogEntry }) {
       <div className="entry-head">
         <span className={`badge ${httpClass(entry.http_status)}`}>{entry.http_status || "ERR"}</span>
         {body.status && <span className={`badge status-${body.status}`}>{body.status}</span>}
+        <span className="badge provider">{entry.provider}</span>
         <span className="entry-label">{entry.label}</span>
         <span className="muted small nowrap">{entry.latency_ms} ms</span>
         {entry.pass !== undefined && (
@@ -605,17 +708,13 @@ function LogItem({ entry }: { entry: LogEntry }) {
       {body.summary && (
         <div className="small muted">batch: {Object.entries(body.summary).map(([k, v]) => `${k} × ${v}`).join(" · ")}</div>
       )}
-      {body.sensor && (
-        <div className="small muted">
-          sensor {body.sensor.data ? (body.sensor.stored ? "stored" : "not stored") : "not produced"} · location{" "}
-          {body.location?.data ? (body.location.stored ? "stored" : "not stored") : "not produced"}
-        </div>
-      )}
+      {body.readings && body.readings.length > 0 && <div className="small muted">{readingsSummary(body.readings)}</div>}
       {issues.length > 0 && (
         <ul className="issues">
-          {issues.map((i, idx) => (
-            <li key={idx} className={i.severity}>
-              <code>{i.code}</code> {i.message}
+          {groupIssues(issues).map((g) => (
+            <li key={g.key} className={g.severity}>
+              <code>{g.code}</code>
+              {g.count > 1 && <span className="count"> ×{g.count}{g.rows && ` (rows ${g.rows})`}</span>} {g.message}
             </li>
           ))}
         </ul>
@@ -632,9 +731,45 @@ function LogItem({ entry }: { entry: LogEntry }) {
   );
 }
 
+/** Multi-reading deliveries repeat the same issue per row: show it once with a count and row range. */
+function groupIssues(issues: (Issue & { reading_index?: number })[]) {
+  const groups = new Map<string, { key: string; code: string; severity: string; message: string; count: number; idx: number[] }>();
+  for (const i of issues) {
+    const message = i.reading_index === undefined ? i.message : i.message.replace(/^Row \d+ /, "");
+    const key = `${i.severity}|${i.code}|${message}`;
+    const g = groups.get(key) ?? { key, code: i.code, severity: i.severity, message, count: 0, idx: [] };
+    g.count++;
+    if (i.reading_index !== undefined) g.idx.push(i.reading_index);
+    groups.set(key, g);
+  }
+  return [...groups.values()].map((g) => {
+    const idx = [...g.idx].sort((a, b) => a - b);
+    const contiguous = idx.length > 1 && idx[idx.length - 1] - idx[0] === idx.length - 1;
+    const rows = idx.length > 1 ? (contiguous ? `${idx[0]}–${idx[idx.length - 1]}` : idx.slice(0, 6).join(", ") + (idx.length > 6 ? ", …" : "")) : null;
+    return { ...g, rows };
+  });
+}
+
+function readingsSummary(readings: { sensor: { outcome: string }; location: { outcome: string } }[]) {
+  const tally = (kind: "sensor" | "location") => {
+    const counts: Record<string, number> = {};
+    for (const r of readings) if (r[kind].outcome !== "dropped") counts[r[kind].outcome] = (counts[r[kind].outcome] ?? 0) + 1;
+    const parts = Object.entries(counts).map(([k, v]) => `${v} ${k}`);
+    return parts.length ? parts.join(", ") : "none";
+  };
+  return `${readings.length} reading${readings.length === 1 ? "" : "s"} · sensor: ${tally("sensor")} · location: ${tally("location")}`;
+}
+
 function expectationText(e?: Expectation) {
   if (!e) return "";
-  return [`HTTP ${e.http.join("/")}`, e.status && `status ${e.status}`, e.issue && `issue ${e.issue}`].filter(Boolean).join(", ");
+  return [
+    `HTTP ${e.http.join("/")}`,
+    e.status && `status ${e.status}`,
+    e.issue && `issue ${e.issue}`,
+    e.inserted !== undefined && `${e.inserted} new readings`,
+  ]
+    .filter(Boolean)
+    .join(", ");
 }
 
 function safeParse(s: string) {
@@ -645,6 +780,12 @@ function safeParse(s: string) {
   }
 }
 
+function codeSummary(issues: Issue[]) {
+  const counts = new Map<string, number>();
+  for (const i of issues) counts.set(i.code, (counts.get(i.code) ?? 0) + 1);
+  return [...counts].map(([code, n]) => (n > 1 ? `${code} ×${n}` : code)).join(", ");
+}
+
 function EventsTable({ events }: { events: EventRow[] }) {
   if (events.length === 0) return <p className="muted small">No events yet.</p>;
   return (
@@ -653,6 +794,7 @@ function EventsTable({ events }: { events: EventRow[] }) {
         <thead>
           <tr>
             <th>Received</th>
+            <th>Provider</th>
             <th>Status</th>
             <th>Device</th>
             <th>Reading time</th>
@@ -664,10 +806,11 @@ function EventsTable({ events }: { events: EventRow[] }) {
           {events.map((e) => (
             <tr key={e.id}>
               <td className="nowrap">{new Date(e.received_at).toLocaleTimeString()}</td>
+              <td className="small">{e.provider}</td>
               <td><span className={`badge status-${e.status}`}>{e.status}</span></td>
               <td className="nowrap">{e.device_name ?? "—"} <span className="muted small">{e.device_imei ?? ""}</span></td>
               <td className="nowrap small">{e.reading_at ? new Date(e.reading_at).toISOString().replace(".000Z", "Z") : "—"}</td>
-              <td className="small">{e.issues.map((i) => i.code).join(", ") || "—"}</td>
+              <td className="small">{codeSummary(e.issues) || "—"}</td>
               <td className="small">{e.processing_ms ?? ""}</td>
             </tr>
           ))}
