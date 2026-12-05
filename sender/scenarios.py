@@ -2,9 +2,10 @@ import copy
 import json
 from collections.abc import Callable
 from dataclasses import dataclass
+from random import Random
 from typing import Any, Literal
 
-from .generator import FLEET, PLACES, Device, Payload, Rng, generate_journey, iso_z, now_ms
+from .generator import FLEET, PLACES, Device, Payload, generate_journey, iso_z, now_ms
 from .logger import generate_logger_upload, next_upload
 
 Provider = Literal["tive", "elpro"]
@@ -43,16 +44,17 @@ def elpro(label: str, body: Payload, **expect: Any) -> Step:
     return Step(label, body, "elpro", Expectation(**expect))
 
 
-# A never-seen device per run, so scenarios cannot collide with each other or with earlier traffic.
-def scenario_device(seed: int) -> Device:
-    rng = Rng(seed ^ 0x5EED)
-    return Device(f"8660880{rng.randint(10_000_000, 99_999_999)}", f"SC{rng.randint(100000, 999999)}", FLEET[0].account_id)
+def unseen_device(seed: int) -> Device:
+    rng = Random(seed ^ 0x5EED)
+    return Device(
+        f"8660880{rng.randint(10_000_000, 99_999_999)}", f"SC{rng.randint(100000, 999999)}", FLEET[0].account_id
+    )
 
 
 def base(seed: int) -> Payload:
-    rng = Rng(seed)
+    rng = Random(seed)
     start = now_ms() - rng.randint(60, 3600) * 1000
-    return generate_journey(seed=seed, device=scenario_device(seed), readings=1, start_ms=start)[0]
+    return generate_journey(seed=seed, device=unseen_device(seed), readings=1, start_ms=start)[0]
 
 
 def valid(seed: int) -> list[Step]:
@@ -110,7 +112,7 @@ def name_only_known(seed: int) -> list[Step]:
 def name_only_unknown(seed: int) -> list[Step]:
     p = base(seed)
     del p["DeviceId"]
-    p["DeviceName"] = f"UNKNOWN-{Rng(seed).randint(1000, 9999)}"
+    p["DeviceName"] = f"UNKNOWN-{Random(seed).randint(1000, 9999)}"
     return [tive("unknown name, no IMEI", p, http=[422], status="rejected", issue="MISSING_DEVICE_IMEI")]
 
 
@@ -143,8 +145,8 @@ def conflict(seed: int) -> list[Step]:
 
 
 def teleport(seed: int) -> list[Step]:
-    device = scenario_device(seed)
-    start = now_ms() - 2 * 3_600_000 - Rng(seed).randint(0, 3_600) * 1000
+    device = unseen_device(seed)
+    start = now_ms() - 2 * 3_600_000 - Random(seed).randint(0, 3_600) * 1000
     la = generate_journey(seed=seed, device=device, origin=PLACES[8], destination=PLACES[8], readings=1, start_ms=start)
     bos = generate_journey(
         seed=seed + 1, device=device, origin=PLACES[2], destination=PLACES[2], readings=1, start_ms=start + 30 * 60_000

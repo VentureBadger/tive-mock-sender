@@ -29,9 +29,9 @@ Each scenario run uses a new, never-seen device, so scenarios can't interfere wi
 - The browser never talks to the API directly. Payloads are generated on the server (`sender/generator.py`, `logger.py`, `scenarios.py`), and server routes (`/api/send`, `/api/load`, `/api/proxy`) forward requests using `INTEGRATION_API_KEY`, which stays on the server. This matches how Tive actually calls a webhook (server to server) and keeps the key out of the page.
 - The target is fixed by configuration. The UI can't redirect requests to another host, so the public deployment can't be used to relay requests to arbitrary URLs. The read proxy only allows `health`, `events`, `events/:id` and `readings`.
 - Bodies are sent verbatim. The editor sends exactly what you type, invalid JSON included, so the API's error handling can be tested.
-- Repeatable data. The generator uses a seeded PRNG (mulberry32), so a seed always produces the same payloads. Values stay consistent with each other: `Temperature` sits on Tive's 1/16 °C grid with a matching Fahrenheit value, accuracy matches location method, battery only drains, and timestamps have whole-second resolution like Tive's.
+- Repeatable data. The generator uses a seeded `random.Random`, so a seed always produces the same payloads. Values stay consistent with each other: `Temperature` sits on Tive's 1/16 °C grid with a matching Fahrenheit value, accuracy matches location method, battery only drains, and timestamps have whole-second resolution like Tive's.
 - Load is measured server-side. Latency is timed sender → API, not through the user's browser.
-- Password-protected when deployed. With `SENDER_PASSWORD` set, a middleware in `sender/main.py` requires HTTP Basic auth on every page, route and static file. Otherwise anyone with the URL could read every stored payload through the proxy, or flood the API through the load test using the sender's key. The sender's POST routes also require `Content-Type: application/json`, which a cross-site form can't send.
+- Password-protected when deployed. A middleware in `sender/main.py` requires HTTP Basic auth with `SENDER_PASSWORD` on every page, route and static file; on Vercel the app refuses to run without it. Otherwise anyone with the URL could read every stored payload through the proxy, or flood the API through the load test using the sender's key. The sender's POST routes also require `Content-Type: application/json`, which a cross-site form can't send.
 
 ## Run locally
 
@@ -46,7 +46,7 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-uv run pytest     # 50 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+uv run pytest     # 51 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
                   # each scenario contains exactly the defect it claims to; logger re-uploads never go past "now";
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 uv run ruff check && uv run ruff format --check && uv run mypy sender

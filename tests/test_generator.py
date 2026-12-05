@@ -3,7 +3,7 @@ from pathlib import Path
 
 import fastjsonschema
 
-from sender.generator import FLEET, PLACES, PROFILES, Rng, generate_journey, generate_payload
+from sender.generator import FLEET, PLACES, PROFILES, generate_journey, generate_payload
 
 SCHEMA = json.loads((Path(__file__).parent.parent / "sender" / "data" / "tive-incoming-schema.json").read_text())
 validate_tive = fastjsonschema.compile(SCHEMA)
@@ -66,10 +66,3 @@ def test_battery_only_drains_and_one_shipment_per_journey():
 def test_excursions_are_injected_when_asked():
     hot = generate_journey(seed=3, profile=PROFILES[0], readings=40, excursion_rate=1, start_ms=0)
     assert all(p["Temperature"]["Celsius"] > 9 for p in hot[1:-1])
-
-
-def test_rng_bounds():
-    rng = Rng(1)
-    for _ in range(1000):
-        assert 0 <= rng.next() < 1
-        assert 3 <= rng.randint(3, 5) <= 5

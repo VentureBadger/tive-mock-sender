@@ -58,14 +58,19 @@ def basic_auth_password(header: str) -> str | None:
 @app.middleware("http")
 async def require_password(request: Request, call_next: Any) -> Response:
     password = os.environ.get("SENDER_PASSWORD")
+    if not password and os.environ.get("VERCEL"):
+        return Response("SENDER_PASSWORD must be set when deployed", 503)
     supplied = basic_auth_password(request.headers.get("authorization", ""))
     if password and not (supplied and secrets.compare_digest(supplied.encode(), password.encode())):
         return Response("Authentication required", 401, {"www-authenticate": 'Basic realm="Tive mock sender"'})
     response: Response = await call_next(request)
-    response.headers["cache-control"] = "no-store"
+    response.headers.update(
+        {"cache-control": "no-store", "x-content-type-options": "nosniff", "x-frame-options": "DENY"}
+    )
     return response
 
 
+# Also the CSRF defence: a cross-site form cannot send application/json without a CORS preflight, which fails.
 def require_json(request: Request) -> None:
     if not re.match(r"application/json\b", request.headers.get("content-type", ""), re.I):
         raise HTTPException(415, "Content-Type must be application/json")

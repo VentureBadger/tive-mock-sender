@@ -115,3 +115,15 @@ class TestPassword:
 
     def test_any_user_name_with_the_right_password(self):
         assert client.get("/", headers=self.auth("demo:s3cret")).status_code == 200
+
+
+def test_refuses_to_run_deployed_without_a_password(monkeypatch):
+    monkeypatch.setenv("VERCEL", "1")
+    monkeypatch.delenv("SENDER_PASSWORD", raising=False)
+    assert client.get("/").status_code == 503
+    assert post("/api/load", {"count": 1}).status_code == 503
+
+
+def test_pages_cannot_be_framed():
+    headers = client.get("/").headers
+    assert (headers["x-frame-options"], headers["x-content-type-options"]) == ("DENY", "nosniff")

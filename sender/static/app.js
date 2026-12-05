@@ -16,10 +16,16 @@ function parseOrRaw(s) {
   }
 }
 
+function validationMessage(detail) {
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) return detail.map((d) => `${d.loc.at(-1)}: ${d.msg}`).join("; ");
+  return null;
+}
+
 async function post(url, data) {
   const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
   const body = await res.json().catch(() => null);
-  if (!res.ok) throw new Error(body?.detail ? JSON.stringify(body.detail) : body?.error ?? `HTTP ${res.status}`);
+  if (!res.ok) throw new Error(validationMessage(body?.detail) ?? body?.error ?? `HTTP ${res.status}`);
   return body;
 }
 

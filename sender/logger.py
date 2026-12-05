@@ -1,9 +1,10 @@
 import copy
 import re
 from datetime import datetime, timedelta
+from random import Random
 from typing import Any
 
-from .generator import EPOCH, PLACES, PROFILES, Profile, Rng, now_ms
+from .generator import EPOCH, PLACES, PROFILES, Profile, now_ms
 
 HEADROOM_MS = 24 * 3_600_000
 Upload = dict[str, Any]
@@ -25,12 +26,14 @@ def offset_minutes(iso: str) -> int:
     return (-1 if m[1] == "-" else 1) * (int(m[2]) * 60 + int(m[3])) if m else 0
 
 
-def generate_rows(rng: Rng, count: int, profile: Profile, unit: str, excursion_rate: float) -> list[list[float | None]]:
+def generate_rows(
+    rng: Random, count: int, profile: Profile, unit: str, excursion_rate: float
+) -> list[list[float | None]]:
     rows: list[list[float | None]] = []
     for _ in range(count):
-        c = rng.gauss(profile.target, profile.sd) + (rng.uniform(6, 12) if rng.chance(excursion_rate) else 0)
+        c = rng.gauss(profile.target, profile.sd) + (rng.uniform(6, 12) if rng.random() < excursion_rate else 0)
         t = c * 9 / 5 + 32 if unit == "°F" else c
-        humidity = None if rng.chance(0.03) else round(min(95, max(5, rng.gauss(45, 6))), 1)
+        humidity = None if rng.random() < 0.03 else round(min(95, max(5, rng.gauss(45, 6))), 1)
         rows.append([round(t, 2), humidity, round(c - 0.1 + rng.gauss(0, 0.05), 2)])
     return rows
 
@@ -47,14 +50,14 @@ def generate_logger_upload(
     excursion_rate: float = 0.03,
     now: int | None = None,
 ) -> Upload:
-    rng = Rng(now_ms() if seed is None else seed)
+    rng = Random(now_ms() if seed is None else seed)
     count = min(max(readings, 1), 2000)
     interval = interval_min * 60_000
     now = now_ms() if now is None else now
     start = (now - count * interval - HEADROOM_MS if start_ms is None else start_ms) // 1000 * 1000
-    place = rng.pick(PLACES)
+    place = rng.choice(PLACES)
     return {
-        "loggerSerial": serial or f"EP{int(rng.next() * 0xFFFFFFFF):08X}",
+        "loggerSerial": serial or f"EP{rng.getrandbits(32):08X}",
         "loggerName": f"Pallet-{rng.randint(1, 40)}",
         "shipmentRef": f"RX-{rng.randint(10000, 99999)}/LOGGER-LANE",
         "battery": rng.randint(40, 100),
@@ -87,7 +90,7 @@ def next_upload(
     last_row = parse_ms(series["start"]) + (len(series["values"]) - 1) * interval_ms
     room = ((now_ms() if now is None else now) - last_row) // interval_ms
     extra = max(0, min(extra, room))
-    rows = generate_rows(Rng(now_ms() if seed is None else seed), extra, profile, prev["channels"][0]["unit"], 0.03)
+    rows = generate_rows(Random(now_ms() if seed is None else seed), extra, profile, prev["channels"][0]["unit"], 0.03)
     upload = copy.deepcopy(prev)
     upload["uploadedAt"] = iso_with_offset(last_row + extra * interval_ms, offset_minutes(series["start"]))
     upload["series"]["values"] += rows

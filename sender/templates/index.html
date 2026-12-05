@@ -36,8 +36,8 @@
 
       <div class="tab-body" data-panel="samples">
         <div class="row between">
-          <p class="muted small">The 13 sample payloads from the exercise, several deliberately broken. Click one to load it.</p>
-          <button class="ghost" id="send-samples">Send all 13</button>
+          <p class="muted small">The {{ samples | length }} sample payloads from the exercise, several deliberately broken. Click one to load it.</p>
+          <button class="ghost" id="send-samples">Send all {{ samples | length }}</button>
         </div>
         <ul class="chips">
           {% for s in samples %}
