@@ -22,7 +22,7 @@ Every response appears in the log with HTTP code, ingest status, latency, issues
 
 Tive: valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · same time, different reading (conflict) · impossible travel (LA → Boston in 30 min) · no Location block · truncated JSON (400) · wrong API key (401).
 Passive logger: 12-row upload → 12 readings · re-upload of 8 old + 4 new rows → exactly 4 stored · start time without a UTC offset (422).
-Edge queue (only when `EDGE_URL` is set): the payload goes to the API's Cloudflare Worker, which answers 202; the sender then polls `GET /api/events?request_id=` until the queue consumer has stored it, and checks the stored status.
+Edge queue (only when `EDGE_URL` is set): the payload goes to the API's Cloudflare Worker, which answers 202 (or passes on the API's own answer if it had to deliver directly); the sender then polls `GET /api/events?request_id=` until the queue consumer has stored it, and checks the stored status.
 
 Each scenario run uses a new, never-seen device, so scenarios can't interfere with each other or with earlier traffic.
 
@@ -48,7 +48,7 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 59 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+npm test          # 61 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
                   # each scenario contains exactly the defect it claims to; logger re-uploads never go past "now";
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 npm run typecheck && npm run lint

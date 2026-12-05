@@ -18,6 +18,7 @@ export async function POST(req: Request) {
   if (input.viaEdge === true) {
     const { edge } = target();
     if (!edge) return Response.json({ error: "EDGE_URL is not configured" }, { status: 400 });
+    if (input.body.trimStart().startsWith("[")) return Response.json({ error: "Send batches directly, not through the edge" }, { status: 400 });
     return Response.json(await sendViaEdge(input.body, provider, edge));
   }
   return Response.json(await sendToWebhook(input.body, { invalidKey: input.invalidKey === true, provider }));

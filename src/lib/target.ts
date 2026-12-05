@@ -56,11 +56,18 @@ const POLL_MS = 250;
 const PROCESS_TIMEOUT_MS = 15_000;
 
 async function findEvent(url: string, key: string, requestId: string): Promise<EventRow | null> {
-  const res = await fetch(`${url}/api/events?request_id=${encodeURIComponent(requestId)}&limit=1`, {
-    headers: { "x-api-key": key },
-    cache: "no-store",
-  });
-  return res.ok ? ((await res.json()) as EventsPage).events[0] ?? null : null;
+  try {
+    const res = await fetch(`${url}/api/events?request_id=${encodeURIComponent(requestId)}&limit=10`, {
+      headers: { "x-api-key": key },
+      cache: "no-store",
+      signal: AbortSignal.timeout(2_000),
+    });
+    if (!res.ok) return null;
+    const { events } = (await res.json()) as EventsPage;
+    return events.find((e) => e.status !== "duplicate") ?? events[0] ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export async function sendViaEdge(body: string, provider: ProviderSlug, edge: string): Promise<SendResult> {

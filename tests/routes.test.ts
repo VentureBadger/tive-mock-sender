@@ -73,6 +73,24 @@ describe("/api/send via the edge queue", () => {
     expect([result.http_status, result.request_id, result.response.status, polls]).toEqual([202, "e1", "accepted", 2]);
   });
 
+  it("refuses a batch, whose items are stored under their own request ids", async () => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    expect((await send(json("/api/send", { body: "[{}]", viaEdge: true }))).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  it("keeps polling through a failed poll and prefers the stored event over a duplicate", async () => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    let polls = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": "e2" } });
+      if (++polls === 1) throw new TypeError("fetch failed");
+      return Response.json({ events: [{ status: "duplicate" }, { status: "accepted" }] });
+    });
+    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+    expect([result.error, result.response.status]).toEqual([undefined, "accepted"]);
+  });
+
   it("is only offered when the edge is configured", () => {
     expect(scenariosFor(false).map((s) => s.id)).not.toContain("edge-queue");
     expect(scenariosFor(true)).toHaveLength(SCENARIOS.length);
