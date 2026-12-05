@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as load } from "@/app/api/load/route";
 import { GET as proxyGet } from "@/app/api/proxy/route";
 import { POST as send } from "@/app/api/send/route";
-import { meetsExpectation } from "@/lib/scenarios";
+import { meetsExpectation, SCENARIOS, scenariosFor } from "@/lib/scenarios";
 import { proxy } from "@/proxy";
 
 const json = (url: string, data: unknown) =>
@@ -52,6 +52,30 @@ describe("/api/send", () => {
   it("only accepts JSON, which also blocks cross-site form posts", async () => {
     const form = new Request("http://sender/api/send", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "body=x" });
     expect((await send(form)).status).toBe(415);
+  });
+});
+
+describe("/api/send via the edge queue", () => {
+  it("is refused when EDGE_URL is not configured", async () => {
+    expect((await send(json("/api/send", { body: "{}", viaEdge: true }))).status).toBe(400);
+    expect(calls).toEqual([]);
+  });
+
+  it("posts to the edge, then polls the API until the event is stored", async () => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    let polls = 0;
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": "e1" } });
+      polls++;
+      return Response.json({ events: polls < 2 ? [] : [{ request_id: "e1", status: "accepted", issues: [] }] });
+    });
+    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+    expect([result.http_status, result.request_id, result.response.status, polls]).toEqual([202, "e1", "accepted", 2]);
+  });
+
+  it("is only offered when the edge is configured", () => {
+    expect(scenariosFor(false).map((s) => s.id)).not.toContain("edge-queue");
+    expect(scenariosFor(true)).toHaveLength(SCENARIOS.length);
   });
 });
 

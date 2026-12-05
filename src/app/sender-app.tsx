@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import samples from "@/data/sample-tive-payloads.json";
-import { meetsExpectation, SCENARIOS, type Expectation, type Scenario } from "@/lib/scenarios";
+import { meetsExpectation, scenariosFor, type Expectation, type Scenario } from "@/lib/scenarios";
 import type { ProviderSlug, SendResult } from "@/lib/target";
 import type { EventRow, EventsPage } from "@/lib/api-types";
 import { EventsTable, LogItem, parseOrRaw, pretty, type LogEntry } from "./ui/results";
@@ -32,7 +32,8 @@ function failed(error: string, response: string | null = null): SendResult {
   return { http_status: 0, latency_ms: 0, request_id: null, response, sent_at: new Date().toISOString(), error };
 }
 
-export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: string; keyConfigured: boolean }) {
+export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: { targetUrl: string; keyConfigured: boolean; edgeConfigured: boolean }) {
+  const scenarios = scenariosFor(edgeConfigured);
   const [tab, setTab] = useState<Tab>("samples");
   const [editor, setEditor] = useState(() => pretty(samples.payloads[0].payload));
   const [editorLabel, setEditorLabel] = useState(samples.payloads[0].name);
@@ -68,12 +69,12 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
     probeHealth().then(setHealth);
   }, []);
 
-  async function send(label: string, body: string, opts: { provider?: ProviderSlug; invalidKey?: boolean; expect?: Expectation } = {}) {
+  async function send(label: string, body: string, opts: { provider?: ProviderSlug; invalidKey?: boolean; viaEdge?: boolean; expect?: Expectation } = {}) {
     const provider = opts.provider ?? "tive";
     const res = await fetch("/api/send", {
       method: "POST",
       headers: { "content-type": "application/json" },
-      body: JSON.stringify({ body, invalidKey: opts.invalidKey, provider }),
+      body: JSON.stringify({ body, invalidKey: opts.invalidKey, viaEdge: opts.viaEdge, provider }),
     }).catch((err: Error) => err);
     const result = res instanceof Error ? failed(String(res)) : res.ok ? ((await res.json()) as SendResult) : failed("Sender rejected the request", await res.text());
     const pass = opts.expect ? meetsExpectation(opts.expect, result.http_status, result.response) : undefined;
@@ -98,7 +99,7 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
   async function runScenario(s: Scenario) {
     for (const step of s.build(Date.now() + Math.floor(Math.random() * 1e6))) {
       const body = typeof step.body === "string" ? step.body : JSON.stringify(step.body);
-      await send(`${s.label}: ${step.label}`, body, { provider: step.provider, invalidKey: step.invalidKey, expect: step.expect });
+      await send(`${s.label}: ${step.label}`, body, { provider: step.provider, invalidKey: step.invalidKey, viaEdge: step.viaEdge, expect: step.expect });
     }
   }
 
@@ -161,11 +162,12 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
           <div hidden={tab !== "generate"}><GenerateTab onGenerate={(p, label) => loadIntoEditor(label, p)} /></div>
           <div hidden={tab !== "scenarios"}>
             <ScenariosTab
+              scenarios={scenarios}
               busy={busy}
               onRun={(s) => run(s.id, () => runScenario(s))}
               onRunAll={() =>
                 run("all", async () => {
-                  for (const s of SCENARIOS) await runScenario(s);
+                  for (const s of scenarios) await runScenario(s);
                 })
               }
             />

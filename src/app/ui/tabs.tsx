@@ -4,7 +4,7 @@ import { useState } from "react";
 import samples from "@/data/sample-tive-payloads.json";
 import { FLEET, generateJourney, generatePayload, PLACES, PROFILES, type TivePayload } from "@/lib/generator";
 import { generateLoggerUpload, nextUpload, type LoggerUpload } from "@/lib/logger";
-import { SCENARIOS, type Scenario } from "@/lib/scenarios";
+import type { Scenario } from "@/lib/scenarios";
 import { clamp, NumberField, Select, Stat } from "./fields";
 
 type ProfileId = (typeof PROFILES)[number]["id"];
@@ -56,15 +56,15 @@ export function GenerateTab({ onGenerate }: { onGenerate: (p: TivePayload, label
   );
 }
 
-export function ScenariosTab({ busy, onRun, onRunAll }: { busy: string | null; onRun: (s: Scenario) => void; onRunAll: () => void }) {
+export function ScenariosTab({ scenarios, busy, onRun, onRunAll }: { scenarios: Scenario[]; busy: string | null; onRun: (s: Scenario) => void; onRunAll: () => void }) {
   return (
     <div className="tab-body">
       <div className="row between">
         <p className="muted small">Each case states what a correct integration should return; responses are checked against it.</p>
-        <button className="primary" disabled={busy !== null} onClick={onRunAll}>{busy === "all" ? "Running…" : `Run all ${SCENARIOS.length}`}</button>
+        <button className="primary" disabled={busy !== null} onClick={onRunAll}>{busy === "all" ? "Running…" : `Run all ${scenarios.length}`}</button>
       </div>
       <ul className="scenarios">
-        {SCENARIOS.map((s) => (
+        {scenarios.map((s) => (
           <li key={s.id}>
             <div>
               <strong>{s.label}</strong>

@@ -9,6 +9,7 @@ export interface Step {
   provider: ProviderSlug;
   expect: Expectation;
   invalidKey?: boolean;
+  viaEdge?: boolean;
 }
 
 export interface Expectation {
@@ -22,6 +23,7 @@ export interface Scenario {
   id: string;
   label: string;
   description: string;
+  needsEdge?: boolean;
   build: (seed: number) => Step[];
 }
 
@@ -252,7 +254,16 @@ export const SCENARIOS: Scenario[] = [
     description: "Sent with an invalid key.",
     build: (seed) => [{ ...tive("invalid key", base(seed), { http: [401] }), invalidKey: true }],
   },
+  {
+    id: "edge-queue",
+    label: "Through the edge queue",
+    description: "Captured by the Cloudflare Worker (202), then delivered by the queue consumer; the sender waits for the stored result.",
+    needsEdge: true,
+    build: (seed) => [{ ...tive("queued at the edge", base(seed), { http: [202], status: "accepted" }), viaEdge: true }],
+  },
 ];
+
+export const scenariosFor = (edge: boolean) => SCENARIOS.filter((s) => edge || !s.needsEdge);
 
 export function meetsExpectation(expect: Expectation, httpStatus: number, body: unknown): boolean {
   if (!expect.http.includes(httpStatus)) return false;
