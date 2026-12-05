@@ -1,13 +1,5 @@
-/**
- * The integration API this sender talks to. Configured server-side only: the
- * browser never sees the API key, and the target cannot be pointed at an
- * arbitrary host from the UI.
- */
-export function target() {
-  const url = (process.env.INTEGRATION_API_URL ?? "http://localhost:3100").replace(/\/+$/, "");
-  const key = process.env.INTEGRATION_API_KEY ?? "";
-  return { url, key };
-}
+export const PROVIDERS = ["tive", "elpro"] as const;
+export type ProviderSlug = (typeof PROVIDERS)[number];
 
 export interface SendResult {
   http_status: number;
@@ -18,18 +10,24 @@ export interface SendResult {
   error?: string;
 }
 
-/** POST a raw body to the webhook, timing the round trip. Network failures are reported, not thrown. */
-/** Provider endpoints this sender may post to. */
-export const PROVIDERS = ["tive", "elpro"] as const;
-export type ProviderSlug = (typeof PROVIDERS)[number];
+export function target() {
+  const url = (process.env.INTEGRATION_API_URL ?? "http://localhost:3100").replace(/\/+$/, "");
+  return { url, key: process.env.INTEGRATION_API_KEY ?? "" };
+}
 
-export async function sendToWebhook(
-  body: string,
-  opts: { invalidKey?: boolean; requestId?: string; provider?: ProviderSlug } = {},
-): Promise<SendResult> {
+function parseJsonOrText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+export async function sendToWebhook(body: string, opts: { invalidKey?: boolean; provider?: ProviderSlug } = {}): Promise<SendResult> {
   const { url, key } = target();
   const sentAt = new Date().toISOString();
   const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
   try {
     const res = await fetch(`${url}/api/webhook/${opts.provider ?? "tive"}`, {
       method: "POST",
@@ -37,34 +35,19 @@ export async function sendToWebhook(
         "content-type": "application/json",
         "x-api-key": opts.invalidKey ? "pxf_definitely_not_a_valid_key" : key,
         "user-agent": "tive-mock-sender/1.0",
-        ...(opts.requestId ? { "x-request-id": opts.requestId } : {}),
       },
       body,
       signal: AbortSignal.timeout(20_000),
       cache: "no-store",
     });
-    const text = await res.text();
-    let response: unknown = text;
-    try {
-      response = JSON.parse(text);
-    } catch {
-      /* non-JSON response body: keep text */
-    }
-    return {
-      http_status: res.status,
-      latency_ms: Math.round(performance.now() - started),
-      request_id: res.headers.get("x-request-id"),
-      response,
-      sent_at: sentAt,
-    };
+    const response = parseJsonOrText(await res.text());
+    return { http_status: res.status, latency_ms: elapsed(), request_id: res.headers.get("x-request-id"), response, sent_at: sentAt };
   } catch (err) {
-    return {
-      http_status: 0,
-      latency_ms: Math.round(performance.now() - started),
-      request_id: null,
-      response: null,
-      sent_at: sentAt,
-      error: (err as Error).name === "TimeoutError" ? "Timed out after 20s" : String((err as Error).message ?? err),
-    };
+    const error = (err as Error).name === "TimeoutError" ? "Timed out after 20s" : String((err as Error).message ?? err);
+    return { http_status: 0, latency_ms: elapsed(), request_id: null, response: null, sent_at: sentAt, error };
   }
+}
+
+export function isJsonRequest(req: Request) {
+  return /^application\/json\b/i.test(req.headers.get("content-type") ?? "");
 }

@@ -8,11 +8,7 @@ const ajv = new Ajv({ allErrors: true, strict: false });
 addFormats(ajv);
 const validateTive = ajv.compile(tiveSchema);
 const scenario = (id: string) => SCENARIOS.find((s) => s.id === id)!;
-const firstPayload = (id: string) => {
-  const step = scenario(id).build(123)[0];
-  if (step.kind !== "json") throw new Error("not json");
-  return step.payload as Record<string, unknown>;
-};
+const firstPayload = (id: string) => scenario(id).build(123)[0].body as Record<string, unknown>;
 
 describe("scenarios", () => {
   it("have unique ids and at least one step each", () => {
@@ -45,19 +41,30 @@ describe("scenarios", () => {
 
   it("replay sends the identical payload twice", () => {
     const [a, b] = scenario("replay").build(5);
-    expect(a.kind === "json" && b.kind === "json" && a.payload === b.payload).toBe(true);
+    expect(a.body).toBe(b.body);
   });
 
   it("teleport moves one device across the continent in 30 minutes", () => {
-    const [a, b] = scenario("teleport").build(9).map((s) => (s.kind === "json" ? (s.payload as Record<string, unknown>) : {}));
+    const [a, b] = scenario("teleport").build(9).map((s) => s.body as Record<string, unknown>);
     expect(a.DeviceId).toBe(b.DeviceId);
     expect((b.EntryTimeEpoch as number) - (a.EntryTimeEpoch as number)).toBe(30 * 60_000);
   });
 
   it("invalid-json is not parseable", () => {
-    const step = scenario("invalid-json").build(1)[0];
-    expect(step.kind).toBe("raw");
-    expect(() => JSON.parse(step.kind === "raw" ? step.body : "")).toThrow();
+    const { body } = scenario("invalid-json").build(1)[0];
+    expect(typeof body).toBe("string");
+    expect(() => JSON.parse(body as string)).toThrow();
+  });
+
+  it("conflict keeps device and time but changes the reading", () => {
+    const [a, b] = scenario("conflict").build(3).map((s) => s.body as Record<string, unknown>);
+    expect([b.DeviceId, b.EntryTimeEpoch]).toEqual([a.DeviceId, a.EntryTimeEpoch]);
+    expect(b.Temperature).not.toEqual(a.Temperature);
+  });
+
+  it("only the bad-auth scenario uses an invalid key", () => {
+    const withBadKey = SCENARIOS.filter((s) => s.build(1).some((step) => step.invalidKey)).map((s) => s.id);
+    expect(withBadKey).toEqual(["bad-auth"]);
   });
 });
 

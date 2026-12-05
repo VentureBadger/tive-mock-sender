@@ -1,8 +1,6 @@
 import { generatePayload } from "@/lib/generator";
-import { sendToWebhook, type SendResult } from "@/lib/target";
+import { isJsonRequest, sendToWebhook, type SendResult } from "@/lib/target";
 
-export const runtime = "nodejs";
-export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 const MAX_COUNT = 300;
@@ -13,12 +11,8 @@ function percentile(sorted: number[], p: number) {
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
-/**
- * POST { count, concurrency, seed?, batchSize? }
- * Server-side burst so latencies are measured sender -> API, not via the browser.
- * batchSize > 1 sends arrays, exercising the API's batch path.
- */
 export async function POST(req: Request) {
+  if (!isJsonRequest(req)) return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
   const input = await req.json().catch(() => ({}));
   const count = Math.min(Math.max(Number(input.count) || 50, 1), MAX_COUNT);
   const concurrency = Math.min(Math.max(Number(input.concurrency) || 5, 1), MAX_CONCURRENCY);

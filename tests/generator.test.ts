@@ -48,7 +48,7 @@ describe("generateJourney", () => {
     profile: PROFILES[0],
     readings: 10,
     intervalMin: 15,
-    start: Date.UTC(2026, 0, 1),
+    startMs: Date.UTC(2026, 0, 1),
     excursionRate: 0,
   });
 
@@ -83,7 +83,7 @@ describe("generateJourney", () => {
   });
 
   it("injects excursions when asked", () => {
-    const hot = generateJourney({ seed: 3, profile: PROFILES[0], readings: 40, excursionRate: 1, start: 0 });
+    const hot = generateJourney({ seed: 3, profile: PROFILES[0], readings: 40, excursionRate: 1, startMs: 0 });
     const middle = hot.slice(1, -1).map((p) => p.Temperature!.Celsius as number);
     expect(middle.every((c) => c > 9)).toBe(true);
   });

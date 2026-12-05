@@ -1,24 +1,19 @@
 import { createRng, FLEET, generateJourney, PLACES, type TivePayload } from "./generator";
 import { generateLoggerUpload, nextUpload } from "./logger";
+import type { ProviderSlug } from "./target";
 
-/**
- * Edge-case scenarios. Each one sends one or more requests and states the
- * outcome a correct integration should produce, so the UI can show at a
- * glance whether the API behaved as expected.
- */
-
-export type Step =
-  | { kind: "json"; label: string; payload: unknown; expect: Expectation; provider?: "tive" | "elpro" }
-  | { kind: "raw"; label: string; body: string; expect: Expectation; provider?: "tive" | "elpro" };
+export interface Step {
+  label: string;
+  body: string | object;
+  provider: ProviderSlug;
+  expect: Expectation;
+  invalidKey?: boolean;
+}
 
 export interface Expectation {
-  /** Accepted HTTP status codes. */
   http: number[];
-  /** Expected ingest status (from the response body), if any. */
   status?: string;
-  /** Issue code that should be reported. */
   issue?: string;
-  /** Number of readings in the response that should have been newly stored. */
   inserted?: number;
 }
 
@@ -29,12 +24,10 @@ export interface Scenario {
   build: (seed: number) => Step[];
 }
 
-const json = (label: string, payload: unknown, expect: Expectation): Step => ({ kind: "json", label, payload, expect });
+const tive = (label: string, body: string | object, expect: Expectation): Step => ({ label, body, expect, provider: "tive" });
+const elpro = (label: string, body: object, expect: Expectation): Step => ({ label, body, expect, provider: "elpro" });
 
-/**
- * A fresh, never-seen device per run: scenarios then cannot interact with each
- * other or with earlier traffic (duplicate timestamps, movement checks).
- */
+// A never-seen device per run, so scenarios cannot collide with each other or with earlier traffic.
 export function scenarioDevice(seed: number) {
   const rng = createRng(seed ^ 0x5eed);
   return { imei: `8660880${rng.int(10_000_000, 99_999_999)}`, name: `SC${rng.int(100000, 999999)}`, accountId: FLEET[0].accountId };
@@ -42,7 +35,7 @@ export function scenarioDevice(seed: number) {
 
 function base(seed: number): TivePayload {
   const rng = createRng(seed);
-  return generateJourney({ seed, device: scenarioDevice(seed), readings: 1, start: Date.now() - rng.int(60, 3600) * 1000 })[0];
+  return generateJourney({ seed, device: scenarioDevice(seed), readings: 1, startMs: Date.now() - rng.int(60, 3600) * 1000 })[0];
 }
 
 export const SCENARIOS: Scenario[] = [
@@ -50,7 +43,7 @@ export const SCENARIOS: Scenario[] = [
     id: "valid",
     label: "Valid reading",
     description: "A complete, well-formed payload.",
-    build: (seed) => [json("valid payload", base(seed), { http: [200], status: "accepted" })],
+    build: (seed) => [tive("valid payload", base(seed), { http: [200], status: "accepted" })],
   },
   {
     id: "epoch-seconds",
@@ -59,7 +52,7 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       p.EntryTimeEpoch = Math.floor((p.EntryTimeEpoch as number) / 1000);
-      return [json("epoch in seconds", p, { http: [200], status: "accepted", issue: "TIMESTAMP_UNIT_NORMALIZED" })];
+      return [tive("epoch in seconds", p, { http: [200], status: "accepted", issue: "TIMESTAMP_UNIT_NORMALIZED" })];
     },
   },
   {
@@ -70,7 +63,7 @@ export const SCENARIOS: Scenario[] = [
       const p = base(seed);
       p.Temperature = { Celsius: String(p.Temperature?.Celsius), Fahrenheit: String(p.Temperature?.Fahrenheit) };
       if (p.Cellular) p.Cellular.Dbm = String(p.Cellular.Dbm);
-      return [json("stringified numbers", p, { http: [200], status: "accepted", issue: "NUMERIC_STRING_COERCED" })];
+      return [tive("stringified numbers", p, { http: [200], status: "accepted", issue: "NUMERIC_STRING_COERCED" })];
     },
   },
   {
@@ -80,7 +73,7 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       p.ProbeTemperature = { Celsius: -32768, Fahrenheit: -58950.4 };
-      return [json("sentinel probe value", p, { http: [200], status: "accepted", issue: "SENSOR_SENTINEL_VALUE" })];
+      return [tive("sentinel probe value", p, { http: [200], status: "accepted", issue: "SENSOR_SENTINEL_VALUE" })];
     },
   },
   {
@@ -90,7 +83,7 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       p.Location = { ...p.Location!, Latitude: 95 };
-      return [json("latitude 95", p, { http: [200], status: "partial", issue: "INVALID_COORDINATES" })];
+      return [tive("latitude 95", p, { http: [200], status: "partial", issue: "INVALID_COORDINATES" })];
     },
   },
   {
@@ -100,7 +93,7 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       p.Location = { ...p.Location!, Latitude: 0, Longitude: 0 };
-      return [json("0,0 fix", p, { http: [200], status: "partial", issue: "NULL_ISLAND_COORDINATES" })];
+      return [tive("0,0 fix", p, { http: [200], status: "partial", issue: "NULL_ISLAND_COORDINATES" })];
     },
   },
   {
@@ -110,7 +103,7 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       p.EntryTimeUtc = new Date((p.EntryTimeEpoch as number) - 5 * 3_600_000).toISOString().replace(/\.\d{3}Z$/, "Z");
-      return [json("UTC string 5h off", p, { http: [200], status: "accepted", issue: "TIMESTAMP_MISMATCH" })];
+      return [tive("UTC string 5h off", p, { http: [200], status: "accepted", issue: "TIMESTAMP_MISMATCH" })];
     },
   },
   {
@@ -124,8 +117,8 @@ export const SCENARIOS: Scenario[] = [
       second.EntryTimeEpoch = (first.EntryTimeEpoch as number) + 60_000;
       delete second.EntryTimeUtc;
       return [
-        json("register device", first, { http: [200], status: "accepted" }),
-        json("same device, no DeviceId", second, { http: [200], status: "accepted", issue: "DEVICE_IMEI_RESOLVED" }),
+        tive("register device", first, { http: [200], status: "accepted" }),
+        tive("same device, no DeviceId", second, { http: [200], status: "accepted", issue: "DEVICE_IMEI_RESOLVED" }),
       ];
     },
   },
@@ -137,7 +130,7 @@ export const SCENARIOS: Scenario[] = [
       const p = base(seed);
       delete p.DeviceId;
       p.DeviceName = `UNKNOWN-${createRng(seed).int(1000, 9999)}`;
-      return [json("unknown name, no IMEI", p, { http: [422], status: "rejected", issue: "MISSING_DEVICE_IMEI" })];
+      return [tive("unknown name, no IMEI", p, { http: [422], status: "rejected", issue: "MISSING_DEVICE_IMEI" })];
     },
   },
   {
@@ -147,7 +140,7 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       p.DeviceId = "12345";
-      return [json("short IMEI", p, { http: [422], status: "rejected", issue: "INVALID_DEVICE_IMEI" })];
+      return [tive("short IMEI", p, { http: [422], status: "rejected", issue: "INVALID_DEVICE_IMEI" })];
     },
   },
   {
@@ -158,7 +151,7 @@ export const SCENARIOS: Scenario[] = [
       const p = base(seed);
       p.EntryTimeEpoch = Date.now() + 3 * 86_400_000;
       delete p.EntryTimeUtc;
-      return [json("future timestamp", p, { http: [422], status: "rejected", issue: "TIMESTAMP_IN_FUTURE" })];
+      return [tive("future timestamp", p, { http: [422], status: "rejected", issue: "TIMESTAMP_IN_FUTURE" })];
     },
   },
   {
@@ -168,8 +161,22 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       return [
-        json("first delivery", p, { http: [200], status: "accepted" }),
-        json("retry", p, { http: [200], status: "duplicate" }),
+        tive("first delivery", p, { http: [200], status: "accepted" }),
+        tive("retry", p, { http: [200], status: "duplicate" }),
+      ];
+    },
+  },
+  {
+    id: "conflict",
+    label: "Same time, different reading",
+    description: "A second delivery for the same device and time with a different temperature: the first is kept and the conflict reported.",
+    build: (seed) => {
+      const first = base(seed);
+      const second = structuredClone(first);
+      second.Temperature = { Celsius: 30, Fahrenheit: 86 };
+      return [
+        tive("original", first, { http: [200], status: "accepted" }),
+        tive("different temperature, same time", second, { http: [200], status: "conflict", issue: "READING_ALREADY_EXISTS" }),
       ];
     },
   },
@@ -181,11 +188,11 @@ export const SCENARIOS: Scenario[] = [
       const rng = createRng(seed);
       const device = scenarioDevice(seed);
       const start = Date.now() - 2 * 3_600_000 - rng.int(0, 3_600) * 1000;
-      const la = generateJourney({ seed, device, from: PLACES[8], to: PLACES[8], readings: 1, start })[0];
-      const bos = generateJourney({ seed: seed + 1, device, from: PLACES[2], to: PLACES[2], readings: 1, start: start + 30 * 60_000 })[0];
+      const la = generateJourney({ seed, device, from: PLACES[8], to: PLACES[8], readings: 1, startMs: start })[0];
+      const bos = generateJourney({ seed: seed + 1, device, from: PLACES[2], to: PLACES[2], readings: 1, startMs: start + 30 * 60_000 })[0];
       return [
-        json("fix in Los Angeles", la, { http: [200], status: "accepted" }),
-        json("fix in Boston, +30 min", bos, { http: [200], status: "accepted", issue: "IMPLAUSIBLE_MOVEMENT" }),
+        tive("fix in Los Angeles", la, { http: [200], status: "accepted" }),
+        tive("fix in Boston, +30 min", bos, { http: [200], status: "accepted", issue: "IMPLAUSIBLE_MOVEMENT" }),
       ];
     },
   },
@@ -196,7 +203,7 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const p = base(seed);
       delete p.Location;
-      return [json("no location", p, { http: [200], status: "partial", issue: "MISSING_LOCATION" })];
+      return [tive("no location", p, { http: [200], status: "partial", issue: "MISSING_LOCATION" })];
     },
   },
   {
@@ -204,7 +211,7 @@ export const SCENARIOS: Scenario[] = [
     label: "Malformed JSON",
     description: "Truncated body: a request error, but still logged by the API.",
     build: (seed) => [
-      { kind: "raw", label: "truncated JSON", body: JSON.stringify(base(seed)).slice(0, 80), expect: { http: [400] } },
+      tive("truncated JSON", JSON.stringify(base(seed)).slice(0, 80), { http: [400] }),
     ],
   },
   {
@@ -212,13 +219,7 @@ export const SCENARIOS: Scenario[] = [
     label: "Logger upload (2nd provider)",
     description: "Passive logger, °F channel, 12 rows in one upload → 12 readings via /api/webhook/elpro.",
     build: (seed) => [
-      {
-        kind: "json",
-        provider: "elpro",
-        label: "12-row upload",
-        payload: generateLoggerUpload({ seed, readings: 12, unit: "°F", excursionRate: 0 }),
-        expect: { http: [200], status: "accepted", inserted: 12 },
-      },
+      elpro("12-row upload", generateLoggerUpload({ seed, readings: 12, unit: "°F", excursionRate: 0 }), { http: [200], status: "accepted", inserted: 12 }),
     ],
   },
   {
@@ -227,16 +228,10 @@ export const SCENARIOS: Scenario[] = [
     description: "Second upload repeats 8 old rows and adds 4 new: only the 4 new ones are stored.",
     build: (seed) => {
       const first = generateLoggerUpload({ seed, readings: 8, excursionRate: 0 });
-      const second = nextUpload(first, 4, seed + 1);
+      const second = nextUpload(first, { extra: 4, seed: seed + 1 });
       return [
-        { kind: "json", provider: "elpro", label: "first upload (8 rows)", payload: first, expect: { http: [200], status: "accepted", inserted: 8 } },
-        {
-          kind: "json",
-          provider: "elpro",
-          label: "second upload (8 old + 4 new)",
-          payload: second,
-          expect: { http: [200], status: "accepted", issue: "READING_ALREADY_EXISTS", inserted: 4 },
-        },
+        elpro("first upload (8 rows)", first, { http: [200], status: "accepted", inserted: 8 }),
+        elpro("second upload (8 old + 4 new)", second, { http: [200], status: "accepted", inserted: 4 }),
       ];
     },
   },
@@ -247,14 +242,14 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => {
       const u = generateLoggerUpload({ seed, readings: 4 });
       u.series.start = u.series.start.slice(0, 19);
-      return [{ kind: "json", provider: "elpro", label: "naive timestamp", payload: u, expect: { http: [422], status: "rejected", issue: "INVALID_TIMESTAMP" } }];
+      return [elpro("naive timestamp", u, { http: [422], status: "rejected", issue: "INVALID_TIMESTAMP" })];
     },
   },
   {
     id: "bad-auth",
     label: "Wrong API key",
-    description: "Sent with an invalid key (handled by the send route when this scenario runs).",
-    build: (seed) => [json("invalid key", base(seed), { http: [401] })],
+    description: "Sent with an invalid key.",
+    build: (seed) => [{ ...tive("invalid key", base(seed), { http: [401] }), invalidKey: true }],
   },
 ];
 

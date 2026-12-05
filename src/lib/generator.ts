@@ -1,13 +1,3 @@
-/**
- * Realistic Tive payload generator.
- *
- * Builds payloads that follow tive-incoming-schema.json from a small simulated
- * fleet: real city-to-city lanes, product temperature profiles (fridge, frozen,
- * room temperature, cryogenic), location methods with matching accuracy, and
- * battery drain over a journey. A seeded PRNG makes every scenario reproducible:
- * the same seed gives the same payloads.
- */
-
 export interface TivePayload {
   EntityName?: string;
   EntryTimeEpoch?: number | string;
@@ -45,9 +35,7 @@ export interface TivePayload {
   [extra: string]: unknown;
 }
 
-/* ------------------------------- randomness ------------------------------ */
-
-/** mulberry32: tiny, fast, good enough for test data. */
+// mulberry32: tiny, seedable, good enough for test data.
 export function createRng(seed: number) {
   let a = seed >>> 0;
   const next = () => {
@@ -71,8 +59,6 @@ export function createRng(seed: number) {
   };
 }
 export type Rng = ReturnType<typeof createRng>;
-
-/* --------------------------------- domain -------------------------------- */
 
 export interface Place {
   name: string;
@@ -129,8 +115,6 @@ export const FLEET: Device[] = [
 const CARRIERS = ["EXCALIBUR", "FedEx Custom Critical", "UPS Healthcare", "Marken", "World Courier"];
 const PRODUCTS = ["COVID Vaccine Shipment", "Biologics replenishment", "Clinical trial supply", "Insulin restock", "Cell therapy batch", null];
 
-/* -------------------------------- helpers -------------------------------- */
-
 const r = (value: number, dp: number) => Number(value.toFixed(dp));
 const toF = (c: number) => r((c * 9) / 5 + 32, 3);
 
@@ -143,7 +127,6 @@ function signal(rng: Rng) {
 function fix(rng: Rng, lat: number, lng: number, address: string | null) {
   const method = rng.pick(["gps", "gps", "gps", "wifi", "wifi", "cell"] as const);
   const meters = method === "gps" ? rng.int(3, 15) : method === "wifi" ? rng.int(15, 80) : rng.int(300, 2500);
-  // Fixes scatter around the true position by roughly their accuracy radius.
   const jitter = meters / 111_000;
   return {
     Latitude: r(lat + rng.gauss(0, jitter / 2), 6),
@@ -167,8 +150,6 @@ function publicId(rng: Rng) {
   return Array.from({ length: 10 }, () => rng.pick(chars.split(""))).join("");
 }
 
-/* ------------------------------- generators ------------------------------ */
-
 export interface JourneyOptions {
   seed?: number;
   device?: Device;
@@ -176,19 +157,18 @@ export interface JourneyOptions {
   to?: Place;
   profile?: Profile;
   readings?: number;
-  /** Interval between readings, minutes. */
   intervalMin?: number;
-  /** Epoch ms of the first reading. */
-  start?: number;
-  /** Chance per reading of a temperature excursion (+6..+12 °C over target). */
+  startMs?: number;
   excursionRate?: number;
 }
 
-/**
- * A device travelling a lane, reporting every `intervalMin` minutes.
- * Readings are ordered in time and physically consistent (position, battery,
- * light only when the box is opened at origin and destination, etc.).
- */
+function accelerometer(rng: Rng) {
+  const x = r(rng.gauss(0, 0.08), 4);
+  const y = r(rng.gauss(0, 0.08), 4);
+  const z = r(rng.gauss(0.99, 0.02), 4);
+  return { G: r(Math.sqrt(x * x + y * y + z * z), 6), X: x, Y: y, Z: z };
+}
+
 export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
   const rng = createRng(opts.seed ?? Date.now());
   const device = opts.device ?? rng.pick(FLEET);
@@ -198,7 +178,7 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
   const count = Math.max(1, opts.readings ?? 8);
   const interval = (opts.intervalMin ?? 30) * 60_000;
   // Tive epochs have whole-second resolution.
-  const start = Math.floor((opts.start ?? Date.now() - (count - 1) * interval) / 1000) * 1000;
+  const start = Math.floor((opts.startMs ?? Date.now() - (count - 1) * interval) / 1000) * 1000;
   const excursionRate = opts.excursionRate ?? 0.05;
 
   const sid = shipmentId(rng);
@@ -218,12 +198,11 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
     const lat = from.lat + (to.lat - from.lat) * t;
     const lng = from.lng + (to.lng - from.lng) * t;
     const atEnd = i === 0 || i === count - 1;
-    // Endpoints geocode to the facility; in-transit fixes often have no address.
     const address = i === 0 ? from.address : i === count - 1 ? to.address : null;
 
     const excursion = !atEnd && rng.chance(excursionRate) ? rng.float(6, 12) : 0;
     const ambient = rng.gauss(profile.target, profile.sd) + excursion;
-    const probe = ambient + rng.gauss(-0.15, 0.1); // probe sits inside the payload, slightly colder
+    const probe = ambient + rng.gauss(-0.15, 0.1);
     battery = Math.max(1, battery - rng.int(0, 1));
     const ts = start + i * interval;
     // Tive reports temperatures on a 1/16 °C grid.
@@ -237,12 +216,7 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
       Temperature: { Celsius: celsius, Fahrenheit: toF(celsius) },
       ProbeTemperature: profile.probe ? { Celsius: r(probe, 3), Fahrenheit: toF(r(probe, 3)) } : null,
       Humidity: { Percentage: r(Math.min(95, Math.max(5, rng.gauss(45, 8))), 1) },
-      Accelerometer: (() => {
-        const x = r(rng.gauss(0, 0.08), 4);
-        const y = r(rng.gauss(0, 0.08), 4);
-        const z = r(rng.gauss(0.99, 0.02), 4);
-        return { G: r(Math.sqrt(x * x + y * y + z * z), 6), X: x, Y: y, Z: z };
-      })(),
+      Accelerometer: accelerometer(rng),
       Light: { Lux: atEnd && rng.chance(0.5) ? r(rng.float(50, 400), 1) : 0 },
       Battery: { Percentage: battery, Estimation: battery > 60 ? "Weeks" : battery > 20 ? "Days" : "N/A", IsCharging: false },
       Shipment: shipment,
@@ -257,13 +231,11 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
   });
 }
 
-/** One realistic reading from a random device mid-journey. */
 export function generatePayload(seed = Date.now()): TivePayload {
   const rng = createRng(seed);
   const readings = rng.int(3, 12);
-  // Spread journeys over the past 3 days at second resolution, so independent
-  // random readings rarely share a (device, timestamp) and look like retries.
+  // Spread over 3 days so independent random readings rarely share a (device, timestamp).
   const start = Date.now() - readings * 30 * 60_000 - rng.int(0, 3 * 86_400) * 1000;
-  const journey = generateJourney({ seed, readings, start });
+  const journey = generateJourney({ seed, readings, startMs: start });
   return journey[rng.int(0, journey.length - 1)];
 }
