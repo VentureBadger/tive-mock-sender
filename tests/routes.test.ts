@@ -1,0 +1,107 @@
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { POST as load } from "@/app/api/load/route";
+import { GET as proxyGet } from "@/app/api/proxy/route";
+import { POST as send } from "@/app/api/send/route";
+import { meetsExpectation } from "@/lib/scenarios";
+import { proxy } from "@/proxy";
+
+const json = (url: string, data: unknown) =>
+  new Request(`http://sender${url}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(data) });
+
+let calls: { url: string; body: string; key: string }[];
+
+beforeEach(() => {
+  calls = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+    calls.push({ url, body: String(init.body), key: (init.headers as Record<string, string>)["x-api-key"] });
+    return Response.json({ status: "accepted", issues: [] }, { headers: { "x-request-id": "r1" } });
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
+});
+
+describe("/api/send", () => {
+  it("forwards the body to the chosen provider's webhook", async () => {
+    const res = await send(json("/api/send", { body: "{}", provider: "elpro" }));
+    expect((await res.json()).response.status).toBe("accepted");
+    expect(calls.map((c) => [c.url.endsWith("/api/webhook/elpro"), c.body])).toEqual([[true, "{}"]]);
+  });
+
+  it("uses an invalid key only when asked", async () => {
+    await send(json("/api/send", { body: "{}", invalidKey: true }));
+    expect(calls[0].key).toBe("pxf_definitely_not_a_valid_key");
+  });
+
+  it.each([[{ body: "" }, 400], [{ body: "{}", provider: "acme" }, 400], [{ body: "x".repeat(1_000_001) }, 413]])(
+    "rejects %j without sending",
+    async (data, status) => {
+      expect((await send(json("/api/send", data))).status).toBe(status);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it("only accepts JSON, which also blocks cross-site form posts", async () => {
+    const form = new Request("http://sender/api/send", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "body=x" });
+    expect((await send(form)).status).toBe(415);
+  });
+});
+
+describe("/api/load", () => {
+  it("batches payloads and reports latency and status counts", async () => {
+    const stats = await (await load(json("/api/load", { count: 10, concurrency: 3, batchSize: 4 }))).json();
+    expect([stats.requests, stats.http, stats.ingest_status]).toEqual([3, { 200: 3 }, { accepted: 3 }]);
+    expect(JSON.parse(calls[0].body)).toHaveLength(4);
+  });
+});
+
+describe("/api/proxy", () => {
+  it("only forwards allowlisted read paths", async () => {
+    for (const path of ["webhook/tive", "../admin"]) {
+      expect((await proxyGet(new Request(`http://sender/api/proxy?path=${path}`))).status).toBe(400);
+    }
+    expect(calls).toEqual([]);
+  });
+
+  it("reports an unreachable API as 502", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed");
+    });
+    expect((await proxyGet(new Request("http://sender/api/proxy?path=health"))).status).toBe(502);
+  });
+});
+
+describe("password gate", () => {
+  const get = (authorization?: string) => proxy(new NextRequest("http://sender/", { headers: authorization ? { authorization } : {} }));
+  const basic = (userPass: string) => `Basic ${Buffer.from(userPass).toString("base64")}`;
+
+  it("is open locally when no password is set", () => {
+    expect(get().status).toBe(200);
+  });
+
+  it("refuses to run deployed without a password", () => {
+    vi.stubEnv("VERCEL", "1");
+    expect(get().status).toBe(503);
+  });
+
+  it("requires the password, with any user name", () => {
+    vi.stubEnv("SENDER_PASSWORD", "s3cret");
+    expect(get().status).toBe(401);
+    expect(get().headers.get("www-authenticate")).toMatch(/^Basic/);
+    expect(get(basic("any:wrong")).status).toBe(401);
+    expect(get("Basic !!!").status).toBe(401);
+    expect(get(basic("demo:s3cret")).status).toBe(200);
+  });
+});
+
+describe("meetsExpectation", () => {
+  it("counts inserted sensor rows and tolerates a missing sensor result", () => {
+    const body = { status: "accepted", readings: [{ sensor: { outcome: "inserted" } }, { location: { outcome: "inserted" } }] };
+    expect(meetsExpectation({ http: [200], inserted: 1 }, 200, body)).toBe(true);
+    expect(meetsExpectation({ http: [200], inserted: 2 }, 200, body)).toBe(false);
+    expect(meetsExpectation({ http: [400] }, 400, "not json")).toBe(true);
+  });
+});

@@ -1,0 +1,23 @@
+import { createHash, timingSafeEqual } from "node:crypto";
+import { NextResponse, type NextRequest } from "next/server";
+
+const sha256 = (s: string) => createHash("sha256").update(s).digest();
+
+function suppliedPassword(header: string | null): string | null {
+  const [scheme, encoded] = header?.split(" ") ?? [];
+  if (scheme !== "Basic" || !encoded) return null;
+  const decoded = Buffer.from(encoded, "base64").toString();
+  return decoded.includes(":") ? decoded.slice(decoded.indexOf(":") + 1) : null;
+}
+
+export function proxy(req: NextRequest) {
+  const password = process.env.SENDER_PASSWORD;
+  if (!password && process.env.VERCEL) return new NextResponse("SENDER_PASSWORD must be set when deployed", { status: 503 });
+  const supplied = suppliedPassword(req.headers.get("authorization"));
+  if (password && !(supplied !== null && timingSafeEqual(sha256(supplied), sha256(password)))) {
+    return new NextResponse("Authentication required", { status: 401, headers: { "www-authenticate": 'Basic realm="Tive mock sender"' } });
+  }
+  return NextResponse.next();
+}
+
+export const config = { matcher: "/((?!_next/static|_next/image|favicon.ico).*)" };
