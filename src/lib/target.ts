@@ -45,7 +45,8 @@ export async function sendToWebhook(body: string, opts: { invalidKey?: boolean; 
     const response = parseJsonOrText(await res.text());
     return { http_status: res.status, latency_ms: elapsed(), request_id: res.headers.get("x-request-id"), response, sent_at: sentAt };
   } catch (err) {
-    const error = (err as Error).name === "TimeoutError" ? "Timed out after 20s" : String((err as Error).message ?? err);
+    const { name, message, cause } = err as Error & { cause?: { code?: string; message?: string } };
+    const error = name === "TimeoutError" ? "Timed out after 20s" : [message, cause?.code ?? cause?.message].filter(Boolean).join(": ");
     return { http_status: 0, latency_ms: elapsed(), request_id: null, response: null, sent_at: sentAt, error };
   }
 }

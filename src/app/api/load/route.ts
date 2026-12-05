@@ -11,13 +11,21 @@ function percentile(sorted: number[], p: number) {
   return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
 }
 
+function int(value: unknown, fallback: number, max: number): number | null {
+  if (value === undefined) return fallback;
+  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= max ? (value as number) : null;
+}
+
 export async function POST(req: Request) {
   if (!isJsonRequest(req)) return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
-  const input = await req.json().catch(() => ({}));
-  const count = Math.min(Math.max(Number(input.count) || 50, 1), MAX_COUNT);
-  const concurrency = Math.min(Math.max(Number(input.concurrency) || 5, 1), MAX_CONCURRENCY);
-  const batchSize = Math.min(Math.max(Number(input.batchSize) || 1, 1), 100);
-  const seed = Number(input.seed) || Date.now();
+  const input = (await req.json().catch(() => null)) ?? {};
+  const count = int(input.count, 50, MAX_COUNT);
+  const concurrency = int(input.concurrency, 5, MAX_CONCURRENCY);
+  const batchSize = int(input.batchSize, 1, 100);
+  if (count === null || concurrency === null || batchSize === null) {
+    return Response.json({ error: `count (1-${MAX_COUNT}), concurrency (1-${MAX_CONCURRENCY}) and batchSize (1-100) must be whole numbers` }, { status: 400 });
+  }
+  const seed = Date.now();
 
   const payloads = Array.from({ length: count }, (_, i) => generatePayload(seed + i));
   const bodies: string[] = [];

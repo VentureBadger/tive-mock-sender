@@ -48,15 +48,20 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
   const checkHealth = () => probeHealth().then(setHealth);
 
   useEffect(() => {
+    let stale = false;
     const qs = new URLSearchParams({ path: "events", limit: "30", ...(eventFilter && { status: eventFilter }) });
     fetch(`/api/proxy?${qs}`, { cache: "no-store" })
       .then(async (res) => {
         const body = await res.json();
         if (!res.ok) throw new Error(body.message ?? body.error ?? `HTTP ${res.status}`);
+        if (stale) return;
         setEvents((body as EventsPage).events);
         setEventsError(null);
       })
-      .catch((err: Error) => setEventsError(err.message));
+      .catch((err: Error) => stale || setEventsError(err.message));
+    return () => {
+      stale = true;
+    };
   }, [eventFilter, refreshes]);
 
   useEffect(() => {
@@ -142,7 +147,7 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
             ))}
           </nav>
 
-          {tab === "samples" && (
+          <div hidden={tab !== "samples"}>
             <SamplesTab
               busy={busy !== null}
               onLoad={loadIntoEditor}
@@ -152,9 +157,9 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
                 })
               }
             />
-          )}
-          {tab === "generate" && <GenerateTab onGenerate={(p, label) => loadIntoEditor(label, p)} />}
-          {tab === "scenarios" && (
+          </div>
+          <div hidden={tab !== "generate"}><GenerateTab onGenerate={(p, label) => loadIntoEditor(label, p)} /></div>
+          <div hidden={tab !== "scenarios"}>
             <ScenariosTab
               busy={busy}
               onRun={(s) => run(s.id, () => runScenario(s))}
@@ -164,8 +169,8 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
                 })
               }
             />
-          )}
-          {tab === "journey" && (
+          </div>
+          <div hidden={tab !== "journey"}>
             <JourneyTab
               busy={busy !== null}
               onSend={(payloads, asBatch, label) =>
@@ -175,11 +180,11 @@ export default function SenderApp({ targetUrl, keyConfigured }: { targetUrl: str
                 })
               }
             />
-          )}
-          {tab === "logger" && (
+          </div>
+          <div hidden={tab !== "logger"}>
             <LoggerTab busy={busy !== null} onSend={(upload, label) => run("logger", async () => void (await send(label, JSON.stringify(upload), { provider: "elpro" })))} />
-          )}
-          {tab === "load" && <LoadTab busy={busy !== null} run={run} />}
+          </div>
+          <div hidden={tab !== "load"}><LoadTab busy={busy !== null} run={run} /></div>
 
           {(tab === "samples" || tab === "generate") && (
             <div className="editor">

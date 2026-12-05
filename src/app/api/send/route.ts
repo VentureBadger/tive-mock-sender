@@ -6,7 +6,7 @@ const MAX_BODY_CHARS = 1_000_000;
 
 export async function POST(req: Request) {
   if (!isJsonRequest(req)) return Response.json({ error: "Content-Type must be application/json" }, { status: 415 });
-  const input: { body?: unknown; invalidKey?: unknown; provider?: unknown } = await req.json().catch(() => ({}));
+  const input: { body?: unknown; invalidKey?: unknown; provider?: unknown } = (await req.json().catch(() => null)) ?? {};
   if (typeof input.body !== "string" || input.body.length === 0) {
     return Response.json({ error: "Expected JSON { body: non-empty string }" }, { status: 400 });
   }

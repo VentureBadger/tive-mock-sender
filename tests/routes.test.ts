@@ -44,6 +44,11 @@ describe("/api/send", () => {
     },
   );
 
+  it("answers a JSON null body with 400, not a crash", async () => {
+    expect((await send(json("/api/send", null))).status).toBe(400);
+    expect((await load(json("/api/load", null))).status).toBe(200);
+  });
+
   it("only accepts JSON, which also blocks cross-site form posts", async () => {
     const form = new Request("http://sender/api/send", { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: "body=x" });
     expect((await send(form)).status).toBe(415);
@@ -55,6 +60,13 @@ describe("/api/load", () => {
     const stats = await (await load(json("/api/load", { count: 10, concurrency: 3, batchSize: 4 }))).json();
     expect([stats.requests, stats.http, stats.ingest_status]).toEqual([3, { 200: 3 }, { accepted: 3 }]);
     expect(JSON.parse(calls[0].body)).toHaveLength(4);
+  });
+});
+
+describe("/api/load input", () => {
+  it.each([{ count: 0 }, { count: 2.5 }, { concurrency: 21 }, { batchSize: "4" }])("rejects %j", async (data) => {
+    expect((await load(json("/api/load", data))).status).toBe(400);
+    expect(calls).toEqual([]);
   });
 });
 
@@ -71,6 +83,14 @@ describe("/api/proxy", () => {
       throw new TypeError("fetch failed");
     });
     expect((await proxyGet(new Request("http://sender/api/proxy?path=health"))).status).toBe(502);
+  });
+
+  it("keeps the reason a connection failed", async () => {
+    vi.stubGlobal("fetch", async () => {
+      throw new TypeError("fetch failed", { cause: { code: "ECONNREFUSED" } });
+    });
+    const res = await send(json("/api/send", { body: "{}" }));
+    expect((await res.json()).error).toBe("fetch failed: ECONNREFUSED");
   });
 });
 

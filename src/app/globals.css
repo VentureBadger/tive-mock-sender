@@ -113,3 +113,5 @@ table { width: 100%; border-collapse: collapse; }
 th { text-align: left; font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; padding: 6px 10px 6px 0; }
 td { border-top: 1px solid var(--line); padding: 7px 10px 7px 0; vertical-align: top; }
 .issues .count { font: 600 11.5px var(--mono); color: var(--muted); }
+
+[hidden] { display: none !important; }
