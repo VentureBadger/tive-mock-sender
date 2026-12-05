@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import samples from "@/data/sample-tive-payloads.json";
 import { meetsExpectation, scenariosFor, type Expectation, type Scenario } from "@/lib/scenarios";
 import type { ProviderSlug, SendResult } from "@/lib/target";
-import type { EventRow, EventsPage } from "@/lib/api-types";
+import type { EventRow, EventsPage, IngestStatus } from "@/lib/api-types";
 import { EventsTable, LogItem, parseOrRaw, pretty, type LogEntry } from "./ui/results";
 import { GenerateTab, JourneyTab, LoadTab, LoggerTab, SamplesTab, ScenariosTab } from "./ui/tabs";
 
@@ -18,7 +18,7 @@ const TABS = {
 };
 type Tab = keyof typeof TABS;
 
-const STATUSES = ["accepted", "partial", "duplicate", "conflict", "rejected"];
+const STATUSES: IngestStatus[] = ["accepted", "partial", "duplicate", "conflict", "rejected"];
 
 let nextId = 1;
 
@@ -184,7 +184,11 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
             />
           </div>
           <div hidden={tab !== "logger"}>
-            <LoggerTab busy={busy !== null} onSend={(upload, label) => run("logger", async () => void (await send(label, JSON.stringify(upload), { provider: "elpro" })))} />
+            <LoggerTab busy={busy !== null} onSend={(upload, label) =>
+              run("logger", async () => {
+                await send(label, JSON.stringify(upload), { provider: "elpro" });
+              })
+            } />
           </div>
           <div hidden={tab !== "load"}><LoadTab busy={busy !== null} run={run} /></div>
 

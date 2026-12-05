@@ -1,6 +1,12 @@
 export type IngestStatus = "accepted" | "partial" | "duplicate" | "conflict" | "rejected";
 export type Outcome = "inserted" | "duplicate" | "conflict" | "dropped" | "updated" | "unchanged";
 
+export function countBy(values: string[]): Record<string, number> {
+  const counts: Record<string, number> = {};
+  for (const v of values) counts[v] = (counts[v] ?? 0) + 1;
+  return counts;
+}
+
 export interface Issue {
   code: string;
   severity: "error" | "warning";

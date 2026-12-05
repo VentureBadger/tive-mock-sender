@@ -30,15 +30,14 @@ export interface Scenario {
 const tive = (label: string, body: string | object, expect: Expectation): Step => ({ label, body, expect, provider: "tive" });
 const elpro = (label: string, body: object, expect: Expectation): Step => ({ label, body, expect, provider: "elpro" });
 
-// A never-seen device per run, so scenarios cannot collide with each other or with earlier traffic.
-export function scenarioDevice(seed: number) {
+export function freshDevice(seed: number) {
   const rng = createRng(seed ^ 0x5eed);
   return { imei: `8660880${rng.int(10_000_000, 99_999_999)}`, name: `SC${rng.int(100000, 999999)}`, accountId: FLEET[0].accountId };
 }
 
 function base(seed: number): TivePayload {
   const rng = createRng(seed);
-  return generateJourney({ seed, device: scenarioDevice(seed), readings: 1, startMs: Date.now() - rng.int(60, 3600) * 1000 })[0];
+  return generateJourney({ seed, device: freshDevice(seed), readings: 1, startMs: Date.now() - rng.int(60, 3600) * 1000 })[0];
 }
 
 export const SCENARIOS: Scenario[] = [
@@ -189,7 +188,7 @@ export const SCENARIOS: Scenario[] = [
     description: "Same device reports Los Angeles, then Boston 30 minutes later.",
     build: (seed) => {
       const rng = createRng(seed);
-      const device = scenarioDevice(seed);
+      const device = freshDevice(seed);
       const start = Date.now() - 2 * 3_600_000 - rng.int(0, 3_600) * 1000;
       const la = generateJourney({ seed, device, from: PLACES[8], to: PLACES[8], readings: 1, startMs: start })[0];
       const bos = generateJourney({ seed: seed + 1, device, from: PLACES[2], to: PLACES[2], readings: 1, startMs: start + 30 * 60_000 })[0];

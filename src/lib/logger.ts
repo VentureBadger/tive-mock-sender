@@ -79,7 +79,6 @@ export function generateLoggerUpload(opts: LoggerOptions = {}): LoggerUpload {
   };
 }
 
-// Loggers re-send their whole memory, so the next upload repeats every earlier row; new rows stop at "now".
 export function nextUpload(prev: LoggerUpload, opts: { extra: number; profile?: Profile; seed?: number; now?: number }): LoggerUpload {
   const intervalMs = prev.series.intervalSeconds * 1000;
   const lastRow = Date.parse(prev.series.start) + (prev.series.values.length - 1) * intervalMs;

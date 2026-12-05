@@ -26,19 +26,14 @@ function parseJsonOrText(text: string): WebhookResponse | string {
   }
 }
 
-export async function sendToWebhook(body: string, opts: { invalidKey?: boolean; provider?: ProviderSlug } = {}): Promise<SendResult> {
-  const { url, key } = target();
+async function timedPost(url: string, body: string, key: string): Promise<SendResult> {
   const sentAt = new Date().toISOString();
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   try {
-    const res = await fetch(`${url}/api/webhook/${opts.provider ?? "tive"}`, {
+    const res = await fetch(url, {
       method: "POST",
-      headers: {
-        "content-type": "application/json",
-        "x-api-key": opts.invalidKey ? "pxf_definitely_not_a_valid_key" : key,
-        "user-agent": "tive-mock-sender/1.0",
-      },
+      headers: { "content-type": "application/json", "x-api-key": key, "user-agent": "tive-mock-sender/1.0" },
       body,
       signal: AbortSignal.timeout(20_000),
       cache: "no-store",
@@ -50,6 +45,11 @@ export async function sendToWebhook(body: string, opts: { invalidKey?: boolean; 
     const error = name === "TimeoutError" ? "Timed out after 20s" : [message, cause?.code ?? cause?.message].filter(Boolean).join(": ");
     return { http_status: 0, latency_ms: elapsed(), request_id: null, response: null, sent_at: sentAt, error };
   }
+}
+
+export function sendToWebhook(body: string, opts: { invalidKey?: boolean; provider?: ProviderSlug } = {}): Promise<SendResult> {
+  const { url, key } = target();
+  return timedPost(`${url}/api/webhook/${opts.provider ?? "tive"}`, body, opts.invalidKey ? "pxf_definitely_not_a_valid_key" : key);
 }
 
 const POLL_MS = 250;
@@ -72,32 +72,16 @@ async function findEvent(url: string, key: string, requestId: string): Promise<E
 
 export async function sendViaEdge(body: string, provider: ProviderSlug, edge: string): Promise<SendResult> {
   const { url, key } = target();
-  const sentAt = new Date().toISOString();
   const started = performance.now();
-  const elapsed = () => Math.round(performance.now() - started);
-  try {
-    const res = await fetch(`${edge}/api/webhook/${provider}`, {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": key, "user-agent": "tive-mock-sender/1.0" },
-      body,
-      signal: AbortSignal.timeout(20_000),
-      cache: "no-store",
-    });
-    const queued = parseJsonOrText(await res.text());
-    const requestId = res.headers.get("x-request-id");
-    if (res.status !== 202 || !requestId) {
-      return { http_status: res.status, latency_ms: elapsed(), request_id: requestId, response: queued, sent_at: sentAt };
-    }
-    while (performance.now() - started < PROCESS_TIMEOUT_MS) {
-      const event = await findEvent(url, key, requestId);
-      if (event) return { http_status: 202, latency_ms: elapsed(), request_id: requestId, response: event, sent_at: sentAt };
-      await new Promise((resolve) => setTimeout(resolve, POLL_MS));
-    }
-    const error = `Queued at the edge but not processed within ${PROCESS_TIMEOUT_MS / 1000} s`;
-    return { http_status: 202, latency_ms: elapsed(), request_id: requestId, response: queued, sent_at: sentAt, error };
-  } catch (err) {
-    return { http_status: 0, latency_ms: elapsed(), request_id: null, response: null, sent_at: sentAt, error: String(err) };
+  const queued = await timedPost(`${edge}/api/webhook/${provider}`, body, key);
+  const requestId = queued.request_id;
+  if (queued.http_status !== 202 || !requestId) return queued;
+  while (performance.now() - started < PROCESS_TIMEOUT_MS) {
+    const event = await findEvent(url, key, requestId);
+    if (event) return { ...queued, response: event, latency_ms: Math.round(performance.now() - started) };
+    await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
+  return { ...queued, latency_ms: Math.round(performance.now() - started), error: `Queued at the edge but not processed within ${PROCESS_TIMEOUT_MS / 1000} s` };
 }
 
 export function isJsonRequest(req: Request) {

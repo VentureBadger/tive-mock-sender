@@ -16,8 +16,8 @@ export function SamplesTab({ onLoad, onSendAll, busy }: { onLoad: (name: string,
   return (
     <div className="tab-body">
       <div className="row between">
-        <p className="muted small">The 13 sample payloads from the exercise, several deliberately broken. Click one to load it.</p>
-        <button className="ghost" disabled={busy} onClick={onSendAll}>Send all 13</button>
+        <p className="muted small">The {samples.payloads.length} sample payloads from the exercise, several deliberately broken. Click one to load it.</p>
+        <button className="ghost" disabled={busy} onClick={onSendAll}>Send all {samples.payloads.length}</button>
       </div>
       <ul className="chips">
         {samples.payloads.map((s) => (

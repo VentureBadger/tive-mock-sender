@@ -1,4 +1,4 @@
-import type { EventRow, IngestResponse, Issue } from "@/lib/api-types";
+import { countBy, type EventRow, type IngestResponse, type Issue } from "@/lib/api-types";
 import type { Expectation } from "@/lib/scenarios";
 import type { ProviderSlug, SendResult } from "@/lib/target";
 
@@ -31,23 +31,19 @@ function httpClass(code: number) {
 function groupIssues(issues: Issue[]) {
   const groups = new Map<string, Issue & { count: number }>();
   for (const issue of issues) {
-    const message = issue.message.replace(/^Row \d+ /, "");
-    const key = `${issue.severity}|${issue.code}|${message}`;
-    const group = groups.get(key) ?? { ...issue, message, count: 0 };
+    const key = `${issue.severity}|${issue.code}|${issue.message}`;
+    const group = groups.get(key) ?? { ...issue, count: 0 };
     group.count++;
     groups.set(key, group);
   }
   return [...groups.entries()];
 }
 
-function countBy(values: string[]) {
-  const counts: Record<string, number> = {};
-  for (const v of values) counts[v] = (counts[v] ?? 0) + 1;
-  return Object.entries(counts).map(([k, n]) => `${n} ${k}`).join(", ") || "none";
-}
-
 function readingsSummary(readings: NonNullable<ResponseBody["readings"]>) {
-  const outcomes = (kind: "sensor" | "location") => countBy(readings.map((r) => r[kind].outcome).filter((o) => o !== "dropped"));
+  const outcomes = (kind: "sensor" | "location") =>
+    Object.entries(countBy(readings.map((r) => r[kind].outcome).filter((o) => o !== "dropped")))
+      .map(([k, n]) => `${n} ${k}`)
+      .join(", ") || "none";
   return `${readings.length} reading${readings.length === 1 ? "" : "s"} · sensor: ${outcomes("sensor")} · location: ${outcomes("location")}`;
 }
 
@@ -101,9 +97,9 @@ export function LogItem({ entry }: { entry: LogEntry }) {
 }
 
 function codeSummary(issues: Issue[]) {
-  const counts = new Map<string, number>();
-  for (const i of issues) counts.set(i.code, (counts.get(i.code) ?? 0) + 1);
-  return [...counts].map(([code, n]) => (n > 1 ? `${code} ×${n}` : code)).join(", ");
+  return Object.entries(countBy(issues.map((i) => i.code)))
+    .map(([code, n]) => (n > 1 ? `${code} ×${n}` : code))
+    .join(", ");
 }
 
 export function EventsTable({ events }: { events: EventRow[] }) {

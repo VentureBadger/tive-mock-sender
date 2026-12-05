@@ -35,10 +35,12 @@ export interface TivePayload {
   [extra: string]: unknown;
 }
 
-// mulberry32: tiny, seedable, good enough for test data.
+const wholeSecond = (ms: number) => Math.floor(ms / 1000) * 1000;
+const tiveGrid = (celsius: number) => Math.round(celsius * 16) / 16;
+
 export function createRng(seed: number) {
   let a = seed >>> 0;
-  const next = () => {
+  const mulberry32 = () => {
     a = (a + 0x6d2b79f5) >>> 0;
     let t = a;
     t = Math.imul(t ^ (t >>> 15), t | 1);
@@ -46,14 +48,14 @@ export function createRng(seed: number) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
   return {
-    next,
-    float: (min: number, max: number) => min + next() * (max - min),
-    int: (min: number, max: number) => Math.floor(min + next() * (max - min + 1)),
-    pick: <T,>(items: readonly T[]): T => items[Math.floor(next() * items.length)],
-    chance: (p: number) => next() < p,
+    next: mulberry32,
+    float: (min: number, max: number) => min + mulberry32() * (max - min),
+    int: (min: number, max: number) => Math.floor(min + mulberry32() * (max - min + 1)),
+    pick: <T,>(items: readonly T[]): T => items[Math.floor(mulberry32() * items.length)],
+    chance: (p: number) => mulberry32() < p,
     gauss: (mean: number, sd: number) => {
-      const u = 1 - next();
-      const v = next();
+      const u = 1 - mulberry32();
+      const v = mulberry32();
       return mean + sd * Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v);
     },
   };
@@ -177,8 +179,7 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
   const profile = opts.profile ?? rng.pick(PROFILES);
   const count = Math.max(1, opts.readings ?? 8);
   const interval = (opts.intervalMin ?? 30) * 60_000;
-  // Tive epochs have whole-second resolution.
-  const start = Math.floor((opts.startMs ?? Date.now() - (count - 1) * interval) / 1000) * 1000;
+  const start = wholeSecond(opts.startMs ?? Date.now() - (count - 1) * interval);
   const excursionRate = opts.excursionRate ?? 0.05;
 
   const sid = shipmentId(rng);
@@ -205,8 +206,7 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
     const probe = ambient + rng.gauss(-0.15, 0.1);
     battery = Math.max(1, battery - rng.int(0, 1));
     const ts = start + i * interval;
-    // Tive reports temperatures on a 1/16 °C grid.
-    const celsius = Math.round(ambient * 16) / 16;
+    const celsius = tiveGrid(ambient);
 
     const payload: TivePayload = {
       EntityName: device.name,
