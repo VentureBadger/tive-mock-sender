@@ -2,7 +2,7 @@
 
 A web app that generates Tive webhook payloads, sends them to the [PAXAFE integration API](../paxafe-integration-api), and shows what the API did with them.
 
-- Stack: TypeScript and Next.js 16 on Vercel. No database: everything it shows is read back from the integration API.
+- Stack: Python 3.12, FastAPI with a Jinja template and a little vanilla JavaScript, on Vercel. No database: everything it shows is read back from the integration API.
 
 ## What it does
 
@@ -26,19 +26,19 @@ Each scenario run uses a new, never-seen device, so scenarios can't interfere wi
 
 ## Design
 
-- The browser never talks to the API directly. Server routes (`/api/send`, `/api/load`, `/api/proxy`) forward requests using `INTEGRATION_API_KEY`, which stays on the server. This matches how Tive actually calls a webhook (server to server) and keeps the key out of the page.
+- The browser never talks to the API directly. Payloads are generated on the server (`sender/generator.py`, `logger.py`, `scenarios.py`), and server routes (`/api/send`, `/api/load`, `/api/proxy`) forward requests using `INTEGRATION_API_KEY`, which stays on the server. This matches how Tive actually calls a webhook (server to server) and keeps the key out of the page.
 - The target is fixed by configuration. The UI can't redirect requests to another host, so the public deployment can't be used to relay requests to arbitrary URLs. The read proxy only allows `health`, `events`, `events/:id` and `readings`.
 - Bodies are sent verbatim. The editor sends exactly what you type, invalid JSON included, so the API's error handling can be tested.
 - Repeatable data. The generator uses a seeded PRNG (mulberry32), so a seed always produces the same payloads. Values stay consistent with each other: `Temperature` sits on Tive's 1/16 °C grid with a matching Fahrenheit value, accuracy matches location method, battery only drains, and timestamps have whole-second resolution like Tive's.
 - Load is measured server-side. Latency is timed sender → API, not through the user's browser.
-- Password-protected when deployed. With `SENDER_PASSWORD` set, `src/proxy.ts` requires HTTP Basic auth on every page and route. Otherwise anyone with the URL could read every stored payload through the proxy, or flood the API through the load test using the sender's key. The sender's POST routes also require `Content-Type: application/json`, which a cross-site form can't send.
+- Password-protected when deployed. With `SENDER_PASSWORD` set, a middleware in `sender/main.py` requires HTTP Basic auth on every page, route and static file. Otherwise anyone with the URL could read every stored payload through the proxy, or flood the API through the load test using the sender's key. The sender's POST routes also require `Content-Type: application/json`, which a cross-site form can't send.
 
 ## Run locally
 
 ```bash
-npm install
-cp .env.example .env.local   # INTEGRATION_API_URL=http://localhost:3100, INTEGRATION_API_KEY=<key scoped to Tive,Elpro>
-npm run dev -- -p 3200
+uv sync
+cp .env.example .env   # INTEGRATION_API_URL=http://localhost:3100, INTEGRATION_API_KEY=<key scoped to Tive,Elpro>
+uv run uvicorn sender.main:app --port 3200 --env-file .env --reload
 ```
 
 Start the integration API first (see its README). Its quick start creates `pxf_local_dev_key`, which `.env.example` already uses.
@@ -46,9 +46,10 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 37 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
-                  # each scenario contains exactly the defect it claims to; logger re-uploads never go past "now"
-npm run typecheck && npm run lint
+uv run pytest     # 50 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+                  # each scenario contains exactly the defect it claims to; logger re-uploads never go past "now";
+                  # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
+uv run ruff check && uv run ruff format --check && uv run mypy sender
 ```
 
 ## Deploy (Vercel)

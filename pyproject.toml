@@ -1,0 +1,38 @@
+[project]
+name = "tive-mock-sender"
+version = "1.0.0"
+description = "Generates Tive webhook payloads and sends them to the PAXAFE integration API"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.165.2",
+    "httpx>=0.29.0",
+    "jinja2>=3.1.6",
+]
+
+[dependency-groups]
+dev = [
+    "fastjsonschema>=2.22.3",
+    "mypy>=2.4.1",
+    "pytest>=9.2.0",
+    "ruff>=0.17.6",
+    "uvicorn[standard]>=0.55.0",
+]
+
+[tool.uv]
+package = false
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM"]
+ignore = ["E501"]
+
+[tool.mypy]
+strict_optional = true
+check_untyped_defs = true
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+filterwarnings = ["ignore:Using `httpx` with"]
