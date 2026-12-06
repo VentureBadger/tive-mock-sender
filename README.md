@@ -11,8 +11,7 @@ A web app that generates Tive webhook payloads, sends them to the [PAXAFE integr
 |---|---|
 | Samples | The 13 payloads provided with the exercise. Load one into the editor, edit it, send it, or send all 13 in order. |
 | Generate | A realistic reading from a simulated fleet (8 trackers, 10 US facilities, 4 temperature profiles: 2–8 °C, frozen, room temperature, LN2 cryo). |
-| Edge cases | 20 scenarios (21 with the edge queue), each with the response a correct integration should give (HTTP code, ingest status, issue code, readings stored). Responses are checked automatically: ✓ expected / ✗ unexpected. |
-| Logger (2nd provider) | Uploads from a passive data logger (time series, °F, serial-number identity), sent to `/api/webhook/elpro`. "Re-upload memory" re-sends all earlier rows plus new ones, as real loggers do: the API should store only the new rows and report the rest as duplicates. New rows never go past the current time. |
+| Edge cases | 17 scenarios (18 with the edge queue), each with the response a correct integration should give (HTTP code, ingest status, issue code, readings stored). Responses are checked automatically: ✓ expected / ✗ unexpected. |
 | Journey | A device travelling a lane at a chosen interval, with injected temperature excursions. Sent one at a time or as a single batch request. |
 | Load test | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99, and counts by HTTP code and ingest status. |
 
@@ -20,8 +19,7 @@ Every response appears in the log with HTTP code, ingest status, latency, issues
 
 ### Edge-case scenarios
 
-Tive: valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · same time, different reading (conflict) · impossible travel (LA → Boston in 30 min) · no Location block · truncated JSON (400) · wrong API key (401).
-Passive logger: 12-row upload → 12 readings · re-upload of 8 old + 4 new rows → exactly 4 stored · start time without a UTC offset (422).
+Valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · same time, different reading (conflict) · impossible travel (LA → Boston in 30 min) · no Location block · truncated JSON (400) · wrong API key (401).
 Edge queue (only when `EDGE_URL` is set): the payload goes to the API's Cloudflare Worker, which answers 202 (or passes on the API's own answer if it had to deliver directly); the sender then polls `GET /api/events?request_id=` until the queue consumer has stored it, and checks the stored status.
 
 Each scenario run uses a new, never-seen device, so scenarios can't interfere with each other or with earlier traffic.
@@ -39,7 +37,7 @@ Each scenario run uses a new, never-seen device, so scenarios can't interfere wi
 
 ```bash
 npm install
-cp .env.example .env.local   # INTEGRATION_API_URL=http://localhost:3100, INTEGRATION_API_KEY=<key scoped to Tive,Elpro>, optional EDGE_URL
+cp .env.example .env.local   # INTEGRATION_API_URL=http://localhost:3100, INTEGRATION_API_KEY=<key scoped to Tive>, optional EDGE_URL
 npm run dev -- -p 3200
 ```
 
@@ -48,12 +46,12 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 65 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
-                  # each scenario contains exactly the defect it claims to; logger re-uploads never go past "now";
+npm test          # 55 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+                  # each scenario contains exactly the defect it claims to;
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 npm run typecheck && npm run lint
 ```
 
 ## Deploy (Vercel)
 
-Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key scoped to Tive and Elpro, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to enable the edge scenario, and `TIVE_WEBHOOK_SECRET` to the API's `TIVE_WEBHOOK_SECRETS` value if it checks signatures: Tive deliveries are then signed with `X-Tive-Signature`, the way a Tive webhook with a secret key signs them.
+Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to enable the edge scenario, and `TIVE_WEBHOOK_SECRET` to the API's `TIVE_WEBHOOK_SECRETS` value if it checks signatures: Tive deliveries are then signed with `X-Tive-Signature`, the way a Tive webhook with a secret key signs them.

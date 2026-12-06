@@ -1,11 +1,10 @@
 import { countBy, type EventRow, type IngestResponse, type Issue } from "@/lib/api-types";
 import type { Expectation } from "@/lib/scenarios";
-import type { ProviderSlug, SendResult } from "@/lib/target";
+import type { SendResult } from "@/lib/target";
 
 export interface LogEntry extends SendResult {
   id: number;
   label: string;
-  provider: ProviderSlug;
   request: string;
   expect?: Expectation;
   pass?: boolean;
@@ -61,7 +60,6 @@ export function LogItem({ entry }: { entry: LogEntry }) {
       <div className="entry-head">
         <span className={`badge ${httpClass(entry.http_status)}`}>{entry.http_status || "ERR"}</span>
         {body.status && <span className={`badge status-${body.status}`}>{body.status}</span>}
-        <span className="badge provider">{entry.provider}</span>
         <span className="entry-label">{entry.label}</span>
         <span className="muted small nowrap">{entry.latency_ms} ms</span>
         {entry.pass !== undefined && (

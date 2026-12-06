@@ -26,10 +26,10 @@ afterEach(() => {
 });
 
 describe("/api/send", () => {
-  it("forwards the body to the chosen provider's webhook", async () => {
-    const res = await send(json("/api/send", { body: "{}", provider: "elpro" }));
+  it("forwards the body to the Tive webhook", async () => {
+    const res = await send(json("/api/send", { body: "{}" }));
     expect((await res.json()).response.status).toBe("accepted");
-    expect(calls.map((c) => [c.url.endsWith("/api/webhook/elpro"), c.body])).toEqual([[true, "{}"]]);
+    expect(calls.map((c) => [c.url.endsWith("/api/webhook/tive"), c.body])).toEqual([[true, "{}"]]);
   });
 
   it("signs Tive deliveries the way Tive does when a secret is set", async () => {
@@ -49,7 +49,7 @@ describe("/api/send", () => {
     expect(calls[0].key).toBe("pxf_definitely_not_a_valid_key");
   });
 
-  it.each([[{ body: "" }, 400], [{ body: "{}", provider: "acme" }, 400], [{ body: "x".repeat(1_000_001) }, 413]])(
+  it.each([[{ body: "" }, 400], [{ body: "x".repeat(1_000_001) }, 413]])(
     "rejects %j without sending",
     async (data, status) => {
       expect((await send(json("/api/send", data))).status).toBe(status);

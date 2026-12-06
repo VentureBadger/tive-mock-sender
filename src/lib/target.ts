@@ -1,9 +1,6 @@
 import { createHmac } from "node:crypto";
 import type { EventRow, EventsPage, WebhookResponse } from "./api-types";
 
-export const PROVIDERS = ["tive", "elpro"] as const;
-export type ProviderSlug = (typeof PROVIDERS)[number];
-
 export interface SendResult {
   http_status: number;
   latency_ms: number;
@@ -34,7 +31,7 @@ function tiveSignature(secret: string, body: string) {
 
 async function timedPost(url: string, body: string, key: string): Promise<SendResult> {
   const secret = process.env.TIVE_WEBHOOK_SECRET;
-  const signature: Record<string, string> = secret && url.endsWith("/api/webhook/tive") ? { "x-tive-signature": tiveSignature(secret, body) } : {};
+  const signature: Record<string, string> = secret ? { "x-tive-signature": tiveSignature(secret, body) } : {};
   const sentAt = new Date().toISOString();
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
@@ -55,9 +52,9 @@ async function timedPost(url: string, body: string, key: string): Promise<SendRe
   }
 }
 
-export function sendToWebhook(body: string, opts: { invalidKey?: boolean; provider?: ProviderSlug } = {}): Promise<SendResult> {
+export function sendToWebhook(body: string, opts: { invalidKey?: boolean } = {}): Promise<SendResult> {
   const { url, key } = target();
-  return timedPost(`${url}/api/webhook/${opts.provider ?? "tive"}`, body, opts.invalidKey ? "pxf_definitely_not_a_valid_key" : key);
+  return timedPost(`${url}/api/webhook/tive`, body, opts.invalidKey ? "pxf_definitely_not_a_valid_key" : key);
 }
 
 const POLL_MS = 250;
@@ -78,10 +75,10 @@ async function findEvent(url: string, key: string, requestId: string): Promise<E
   }
 }
 
-export async function sendViaEdge(body: string, provider: ProviderSlug, edge: string): Promise<SendResult> {
+export async function sendViaEdge(body: string, edge: string): Promise<SendResult> {
   const { url, key } = target();
   const started = performance.now();
-  const queued = await timedPost(`${edge}/api/webhook/${provider}`, body, key);
+  const queued = await timedPost(`${edge}/api/webhook/tive`, body, key);
   const requestId = queued.request_id;
   if (queued.http_status !== 202 || !requestId) return queued;
   while (performance.now() - started < PROCESS_TIMEOUT_MS) {

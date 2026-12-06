@@ -1,12 +1,9 @@
 import { createRng, FLEET, generateJourney, PLACES, type TivePayload } from "./generator";
-import { generateLoggerUpload, nextUpload } from "./logger";
 import type { IngestResponse } from "./api-types";
-import type { ProviderSlug } from "./target";
 
 export interface Step {
   label: string;
   body: string | object;
-  provider: ProviderSlug;
   expect: Expectation;
   invalidKey?: boolean;
   viaEdge?: boolean;
@@ -27,8 +24,7 @@ export interface Scenario {
   build: (seed: number) => Step[];
 }
 
-const tive = (label: string, body: string | object, expect: Expectation): Step => ({ label, body, expect, provider: "tive" });
-const elpro = (label: string, body: object, expect: Expectation): Step => ({ label, body, expect, provider: "elpro" });
+const tive = (label: string, body: string | object, expect: Expectation): Step => ({ label, body, expect });
 
 export function freshDevice(seed: number) {
   const rng = createRng(seed ^ 0x5eed);
@@ -216,37 +212,6 @@ export const SCENARIOS: Scenario[] = [
     build: (seed) => [
       tive("truncated JSON", JSON.stringify(base(seed)).slice(0, 80), { http: [400] }),
     ],
-  },
-  {
-    id: "logger-upload",
-    label: "Logger upload (2nd provider)",
-    description: "Passive logger, °F channel, 12 rows in one upload → 12 readings via /api/webhook/elpro.",
-    build: (seed) => [
-      elpro("12-row upload", generateLoggerUpload({ seed, readings: 12, unit: "°F", excursionRate: 0 }), { http: [200], status: "accepted", inserted: 12 }),
-    ],
-  },
-  {
-    id: "logger-overlap",
-    label: "Logger re-uploads its memory",
-    description: "Second upload repeats 8 old rows and adds 4 new: only the 4 new ones are stored.",
-    build: (seed) => {
-      const first = generateLoggerUpload({ seed, readings: 8, excursionRate: 0 });
-      const second = nextUpload(first, { extra: 4, seed: seed + 1 });
-      return [
-        elpro("first upload (8 rows)", first, { http: [200], status: "accepted", inserted: 8 }),
-        elpro("second upload (8 old + 4 new)", second, { http: [200], status: "accepted", inserted: 4 }),
-      ];
-    },
-  },
-  {
-    id: "logger-naive-time",
-    label: "Logger time without offset",
-    description: "series.start has no UTC offset: ambiguous on a cross-timezone lane, so rejected.",
-    build: (seed) => {
-      const u = generateLoggerUpload({ seed, readings: 4 });
-      u.series.start = u.series.start.slice(0, 19);
-      return [elpro("naive timestamp", u, { http: [422], status: "rejected", issue: "INVALID_TIMESTAMP" })];
-    },
   },
   {
     id: "bad-auth",

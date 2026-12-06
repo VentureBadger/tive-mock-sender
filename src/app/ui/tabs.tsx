@@ -3,7 +3,6 @@
 import { useState } from "react";
 import samples from "@/data/sample-tive-payloads.json";
 import { FLEET, generateJourney, generatePayload, PLACES, PROFILES, type TivePayload } from "@/lib/generator";
-import { generateLoggerUpload, nextUpload, type LoggerUpload } from "@/lib/logger";
 import type { Scenario } from "@/lib/scenarios";
 import { clamp, NumberField, Select, Stat } from "./fields";
 
@@ -119,53 +118,6 @@ export function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: TivePa
         </label>
       </div>
       <button className="primary" disabled={busy} onClick={send}>Generate & send journey</button>
-    </div>
-  );
-}
-
-export function LoggerTab({ busy, onSend }: { busy: boolean; onSend: (u: LoggerUpload, label: string) => void }) {
-  const [profile, setProfile] = useState<ProfileId>(PROFILES[0].id);
-  const [readings, setReadings] = useState(24);
-  const [intervalMin, setIntervalMin] = useState(15);
-  const [unit, setUnit] = useState<"°C" | "°F">("°F");
-  const [extra, setExtra] = useState(6);
-  const [last, setLast] = useState<LoggerUpload | null>(null);
-
-  const upload = () => {
-    const u = generateLoggerUpload({ profile: profileById(profile), readings: clamp(readings, 1, 2000), intervalMin: clamp(intervalMin, 1, 1440), unit });
-    setLast(u);
-    onSend(u, `Logger ${u.loggerSerial}: ${u.series.values.length} rows`);
-  };
-  const reupload = () => {
-    const u = nextUpload(last!, { extra: clamp(extra, 1, 500), profile: profileById(profile) });
-    const added = u.series.values.length - last!.series.values.length;
-    setLast(u);
-    onSend(u, `Logger ${u.loggerSerial}: re-upload, ${u.series.values.length} rows (${added} new)`);
-  };
-
-  return (
-    <div className="tab-body">
-      <p className="muted small">
-        A second, very different provider, showing the API&apos;s adapter design: a passive data logger that uploads a whole time series at
-        once (serial number instead of IMEI, per-channel units, explicit UTC offsets, location only at upload). Sent to{" "}
-        <code>/api/webhook/elpro</code>. The format is illustrative, defined by the API&apos;s adapter.
-      </p>
-      <div className="form">
-        <Select label="Profile" value={profile} options={PROFILE_OPTIONS} onChange={setProfile} />
-        <NumberField label="Rows" value={readings} min={1} max={2000} onChange={setReadings} />
-        <NumberField label="Interval (min)" value={intervalMin} min={1} max={1440} onChange={setIntervalMin} />
-        <Select label="Temperature unit" value={unit} options={[["°F", "°F"], ["°C", "°C"]] as const} onChange={setUnit} />
-      </div>
-      <div className="row">
-        <button className="primary" disabled={busy} onClick={upload}>New logger upload</button>
-        <label className="row small">
-          then re-upload with
-          <input type="number" min={1} max={500} value={extra} style={{ width: 64 }} onChange={(e) => setExtra(Number(e.target.value))} />
-          new rows
-        </label>
-        <button className="ghost" disabled={busy || !last} onClick={reupload}>Re-upload memory</button>
-      </div>
-      <p className="muted small">Loggers re-send their whole memory, so a correct integration stores only the new rows and reports the rest as duplicates.</p>
     </div>
   );
 }
