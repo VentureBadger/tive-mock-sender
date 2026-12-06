@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import type { EventRow, EventsPage, WebhookResponse } from "./api-types";
 
 export const PROVIDERS = ["tive", "elpro"] as const;
@@ -26,14 +27,21 @@ function parseJsonOrText(text: string): WebhookResponse | string {
   }
 }
 
+function tiveSignature(secret: string, body: string) {
+  const t = new Date().toISOString().replace("T", " ").replace(/\.\d+Z$/, "Z");
+  return `t=${t},v1=${createHmac("sha256", secret).update(`${t}.${body}`).digest("base64")}`;
+}
+
 async function timedPost(url: string, body: string, key: string): Promise<SendResult> {
+  const secret = process.env.TIVE_WEBHOOK_SECRET;
+  const signature: Record<string, string> = secret && url.endsWith("/api/webhook/tive") ? { "x-tive-signature": tiveSignature(secret, body) } : {};
   const sentAt = new Date().toISOString();
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   try {
     const res = await fetch(url, {
       method: "POST",
-      headers: { "content-type": "application/json", "x-api-key": key, "user-agent": "tive-mock-sender/1.0" },
+      headers: { "content-type": "application/json", "x-api-key": key, "user-agent": "tive-mock-sender/1.0", ...signature },
       body,
       signal: AbortSignal.timeout(20_000),
       cache: "no-store",

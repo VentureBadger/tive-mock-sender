@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as load } from "@/app/api/load/route";
@@ -29,6 +30,18 @@ describe("/api/send", () => {
     const res = await send(json("/api/send", { body: "{}", provider: "elpro" }));
     expect((await res.json()).response.status).toBe("accepted");
     expect(calls.map((c) => [c.url.endsWith("/api/webhook/elpro"), c.body])).toEqual([[true, "{}"]]);
+  });
+
+  it("signs Tive deliveries the way Tive does when a secret is set", async () => {
+    vi.stubEnv("TIVE_WEBHOOK_SECRET", "s3cret");
+    let signature = "";
+    vi.stubGlobal("fetch", async (_url: string, init: RequestInit) => {
+      signature = (init.headers as Record<string, string>)["x-tive-signature"];
+      return Response.json({ status: "accepted" });
+    });
+    await send(json("/api/send", { body: "{}" }));
+    const [, t, v1] = signature.match(/^t=(\d{4}-\d\d-\d\d \d\d:\d\d:\d\dZ),v1=(.+)$/)!;
+    expect(v1).toBe(createHmac("sha256", "s3cret").update(`${t}.{}`).digest("base64"));
   });
 
   it("uses an invalid key only when asked", async () => {

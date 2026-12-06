@@ -48,7 +48,7 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 64 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+npm test          # 65 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
                   # each scenario contains exactly the defect it claims to; logger re-uploads never go past "now";
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 npm run typecheck && npm run lint
@@ -56,4 +56,4 @@ npm run typecheck && npm run lint
 
 ## Deploy (Vercel)
 
-Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key scoped to Tive and Elpro, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to enable the edge scenario.
+Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key scoped to Tive and Elpro, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to enable the edge scenario, and `TIVE_WEBHOOK_SECRET` to the API's `TIVE_WEBHOOK_SECRETS` value if it checks signatures: Tive deliveries are then signed with `X-Tive-Signature`, the way a Tive webhook with a secret key signs them.
