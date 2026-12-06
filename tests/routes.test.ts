@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as load } from "@/app/api/load/route";
 import { GET as proxyGet } from "@/app/api/proxy/route";
 import { POST as send } from "@/app/api/send/route";
-import { meetsExpectation, SCENARIOS, scenariosFor } from "@/lib/scenarios";
+import { freshDevice, meetsExpectation, SCENARIOS, scenariosFor } from "@/lib/scenarios";
 import { proxy } from "@/proxy";
 
 const json = (url: string, data: unknown) =>
@@ -105,6 +105,19 @@ describe("/api/load", () => {
   });
 });
 
+describe("/api/load seeds and throughput", () => {
+  it("sends different payloads on back-to-back runs", async () => {
+    await load(json("/api/load", { count: 20 }));
+    await load(json("/api/load", { count: 20 }));
+    expect(new Set(calls.map((c) => c.body)).size).toBe(40);
+  });
+
+  it("counts only delivered payloads in the throughput", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ error: "down" }, { status: 503 }));
+    expect((await (await load(json("/api/load", { count: 5 }))).json()).payloads_per_sec).toBe(0);
+  });
+});
+
 describe("/api/load input", () => {
   it.each([{ count: 0 }, { count: 2.5 }, { concurrency: 21 }, { batchSize: "4" }])("rejects %j", async (data) => {
     expect((await load(json("/api/load", data))).status).toBe(400);
@@ -156,6 +169,13 @@ describe("password gate", () => {
     expect(get(basic("any:wrong")).status).toBe(401);
     expect(get("Basic !!!").status).toBe(401);
     expect(get(basic("demo:s3cret")).status).toBe(200);
+  });
+});
+
+describe("freshDevice", () => {
+  it("gives different devices different names", () => {
+    const devices = Array.from({ length: 5000 }, (_, i) => freshDevice(i));
+    expect(new Set(devices.map((d) => d.name)).size).toBe(new Set(devices.map((d) => d.imei)).size);
   });
 });
 

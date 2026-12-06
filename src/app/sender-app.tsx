@@ -110,8 +110,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
 
   const sendEditor = () =>
     run("send", async () => {
-      const parsed = parseOrRaw(editor);
-      await send(editorLabel || "Editor payload", typeof parsed === "string" ? editor : JSON.stringify(parsed));
+      await send(editorLabel || "Editor payload", editor);
     });
 
   const passCount = log.filter((e) => e.pass === true).length;

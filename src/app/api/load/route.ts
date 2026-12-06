@@ -25,13 +25,15 @@ export async function POST(req: Request) {
   if (count === null || concurrency === null || batchSize === null) {
     return Response.json({ error: `count (1-${MAX_COUNT}), concurrency (1-${MAX_CONCURRENCY}) and batchSize (1-100) must be whole numbers` }, { status: 400 });
   }
-  const seed = Date.now();
+  const seed = crypto.getRandomValues(new Uint32Array(1))[0];
 
   const payloads = Array.from({ length: count }, (_, i) => generatePayload(seed + i));
   const bodies: string[] = [];
+  const sizes: number[] = [];
   for (let i = 0; i < payloads.length; i += batchSize) {
     const chunk = payloads.slice(i, i + batchSize);
     bodies.push(JSON.stringify(batchSize === 1 ? chunk[0] : chunk));
+    sizes.push(chunk.length);
   }
 
   const results: SendResult[] = new Array(bodies.length);
@@ -47,6 +49,7 @@ export async function POST(req: Request) {
   );
   const wallMs = performance.now() - started;
 
+  const delivered = results.reduce((n, r, i) => n + (r.http_status >= 200 && r.http_status < 300 ? sizes[i] : 0), 0);
   const latencies = results.map((r) => r.latency_ms).sort((a, b) => a - b);
   const byHttp: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
@@ -63,7 +66,7 @@ export async function POST(req: Request) {
     concurrency,
     batch_size: batchSize,
     wall_ms: Math.round(wallMs),
-    payloads_per_sec: Number(((count / wallMs) * 1000).toFixed(1)),
+    payloads_per_sec: Number(((delivered / wallMs) * 1000).toFixed(1)),
     latency_ms: {
       min: latencies[0],
       p50: percentile(latencies, 50),

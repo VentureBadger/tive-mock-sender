@@ -32,7 +32,8 @@ const elpro = (label: string, body: object, expect: Expectation): Step => ({ lab
 
 export function freshDevice(seed: number) {
   const rng = createRng(seed ^ 0x5eed);
-  return { imei: `8660880${rng.int(10_000_000, 99_999_999)}`, name: `SC${rng.int(100000, 999999)}`, accountId: FLEET[0].accountId };
+  const imei = `8660880${rng.int(10_000_000, 99_999_999)}`;
+  return { imei, name: `SC${imei.slice(-8)}`, accountId: FLEET[0].accountId };
 }
 
 function base(seed: number): TivePayload {

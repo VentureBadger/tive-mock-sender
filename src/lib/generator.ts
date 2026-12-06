@@ -231,11 +231,11 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
   });
 }
 
-export function generatePayload(seed = Date.now()): TivePayload {
+export function generatePayload(seed = Date.now(), now = Date.now()): TivePayload {
   const rng = createRng(seed);
   const readings = rng.int(3, 12);
   // Spread over 3 days so independent random readings rarely share a (device, timestamp).
-  const start = Date.now() - readings * 30 * 60_000 - rng.int(0, 3 * 86_400) * 1000;
-  const journey = generateJourney({ seed, readings, startMs: start });
+  const start = now - readings * 30 * 60_000 - rng.int(0, 3 * 86_400) * 1000;
+  const journey = generateJourney({ seed: seed ^ 0x9e3779b9, readings, startMs: start });
   return journey[rng.int(0, journey.length - 1)];
 }

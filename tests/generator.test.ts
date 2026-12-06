@@ -18,8 +18,8 @@ describe("generated payloads", () => {
   });
 
   it("are deterministic for a given seed", () => {
-    expect(generatePayload(42)).toEqual(generatePayload(42));
-    expect(generatePayload(42)).not.toEqual(generatePayload(43));
+    expect(generatePayload(42, 1e12)).toEqual(generatePayload(42, 1e12));
+    expect(generatePayload(42, 1e12)).not.toEqual(generatePayload(43, 1e12));
   });
 
   it("keep Celsius and Fahrenheit consistent", () => {
