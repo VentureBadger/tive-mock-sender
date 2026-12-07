@@ -27,6 +27,8 @@ function probeHealth(): Promise<"ok" | "down"> {
     .catch(() => "down");
 }
 
+const HEALTH_LABELS = { unknown: "checking…", ok: "API healthy", down: "API unreachable" };
+
 function failed(error: string, response: string | null = null): SendResult {
   return { http_status: 0, latency_ms: 0, request_id: null, response, sent_at: new Date().toISOString(), error };
 }
@@ -49,7 +51,8 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
 
   useEffect(() => {
     let stale = false;
-    const qs = new URLSearchParams({ path: "events", limit: "30", ...(eventFilter && { status: eventFilter }) });
+    const qs = new URLSearchParams({ path: "events", limit: "30" });
+    if (eventFilter) qs.set("status", eventFilter);
     fetch(`/api/proxy?${qs}`, { cache: "no-store" })
       .then(async (res) => {
         const body = await res.json();
@@ -58,7 +61,9 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
         setEvents((body as EventsPage).events);
         setEventsError(null);
       })
-      .catch((err: Error) => stale || setEventsError(err.message));
+      .catch((err: Error) => {
+        if (!stale) setEventsError(err.message);
+      });
     return () => {
       stale = true;
     };
@@ -69,12 +74,21 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
   }, []);
 
   async function send(label: string, body: string, opts: { invalidKey?: boolean; viaEdge?: boolean; expect?: Expectation } = {}) {
-    const res = await fetch("/api/send", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ body, invalidKey: opts.invalidKey, viaEdge: opts.viaEdge }),
-    }).catch((err: Error) => err);
-    const result = res instanceof Error ? failed(String(res)) : res.ok ? ((await res.json()) as SendResult) : failed("Sender rejected the request", await res.text());
+    let result: SendResult;
+    try {
+      const res = await fetch("/api/send", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ body, invalidKey: opts.invalidKey, viaEdge: opts.viaEdge }),
+      });
+      if (res.ok) {
+        result = (await res.json()) as SendResult;
+      } else {
+        result = failed("Sender rejected the request", await res.text());
+      }
+    } catch (err) {
+      result = failed(String(err));
+    }
     const pass = opts.expect ? meetsExpectation(opts.expect, result.http_status, result.response) : undefined;
     const entry: LogEntry = { ...result, id: nextId++, label, request: body, expect: opts.expect, pass };
     setLog((prev) => [entry, ...prev].slice(0, 200));
@@ -126,7 +140,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
           <div>
             <div className="target-url">{targetUrl}</div>
             <div className="muted small">
-              {health === "ok" ? "API healthy" : health === "down" ? "API unreachable" : "checking…"}
+              {HEALTH_LABELS[health]}
               {!keyConfigured && " · no API key configured"}
               {" · "}
               <button className="link" onClick={checkHealth}>recheck</button>

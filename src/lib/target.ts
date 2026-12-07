@@ -44,10 +44,14 @@ async function timedPost(url: string, body: string, key: string): Promise<SendRe
       cache: "no-store",
     });
     const response = parseJsonOrText(await res.text());
-    return { http_status: res.status, latency_ms: elapsed(), request_id: res.headers.get("x-request-id"), response, sent_at: sentAt };
+    const requestId = res.headers.get("x-request-id");
+    return { http_status: res.status, latency_ms: elapsed(), request_id: requestId, response, sent_at: sentAt };
   } catch (err) {
     const { name, message, cause } = err as Error & { cause?: { code?: string; message?: string } };
-    const error = name === "TimeoutError" ? "Timed out after 20s" : [message, cause?.code ?? cause?.message].filter(Boolean).join(": ");
+    let error = message;
+    const reason = cause?.code ?? cause?.message;
+    if (reason) error = `${message}: ${reason}`;
+    if (name === "TimeoutError") error = "Timed out after 20s";
     return { http_status: 0, latency_ms: elapsed(), request_id: null, response: null, sent_at: sentAt, error };
   }
 }
@@ -69,7 +73,9 @@ async function findEvent(url: string, key: string, requestId: string): Promise<E
     });
     if (!res.ok) return null;
     const { events } = (await res.json()) as EventsPage;
-    return events.find((e) => e.status !== "duplicate") ?? events[0] ?? null;
+    const stored = events.find((e) => e.status !== "duplicate");
+    if (stored) return stored;
+    return events[0] ?? null;
   } catch {
     return null;
   }
@@ -78,15 +84,17 @@ async function findEvent(url: string, key: string, requestId: string): Promise<E
 export async function sendViaEdge(body: string, edge: string): Promise<SendResult> {
   const { url, key } = target();
   const started = performance.now();
+  const elapsed = () => Math.round(performance.now() - started);
   const queued = await timedPost(`${edge}/api/webhook/tive`, body, key);
   const requestId = queued.request_id;
   if (queued.http_status !== 202 || !requestId) return queued;
-  while (performance.now() - started < PROCESS_TIMEOUT_MS) {
+  while (elapsed() < PROCESS_TIMEOUT_MS) {
     const event = await findEvent(url, key, requestId);
-    if (event) return { ...queued, response: event, latency_ms: Math.round(performance.now() - started) };
+    if (event) return { ...queued, response: event, latency_ms: elapsed() };
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  return { ...queued, latency_ms: Math.round(performance.now() - started), error: `Queued at the edge but not processed within ${PROCESS_TIMEOUT_MS / 1000} s` };
+  const error = `Queued at the edge but not processed within ${PROCESS_TIMEOUT_MS / 1000} s`;
+  return { ...queued, latency_ms: elapsed(), error };
 }
 
 export function isJsonRequest(req: Request) {

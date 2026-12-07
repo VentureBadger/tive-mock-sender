@@ -122,13 +122,20 @@ const toF = (c: number) => r((c * 9) / 5 + 32, 3);
 
 function signal(rng: Rng) {
   const dbm = rng.int(-115, -65);
-  const strength = dbm > -80 ? "Good" : dbm > -95 ? "Fair" : dbm > -110 ? "Poor" : "No signal";
+  let strength = "No signal";
+  if (dbm > -80) strength = "Good";
+  else if (dbm > -95) strength = "Fair";
+  else if (dbm > -110) strength = "Poor";
   return { SignalStrength: strength, Dbm: dbm };
 }
 
+const METHOD_ACCURACY_M = { gps: [3, 15], wifi: [15, 80], cell: [300, 2500] } as const;
+const METHOD_SOURCE = { gps: "gnss", wifi: "skyhook", cell: "cell-triangulation" };
+
 function fix(rng: Rng, lat: number, lng: number, address: string | null) {
   const method = rng.pick(["gps", "gps", "gps", "wifi", "wifi", "cell"] as const);
-  const meters = method === "gps" ? rng.int(3, 15) : method === "wifi" ? rng.int(15, 80) : rng.int(300, 2500);
+  const [minMeters, maxMeters] = METHOD_ACCURACY_M[method];
+  const meters = rng.int(minMeters, maxMeters);
   const jitter = meters / 111_000;
   return {
     Latitude: r(lat + rng.gauss(0, jitter / 2), 6),
@@ -136,7 +143,7 @@ function fix(rng: Rng, lat: number, lng: number, address: string | null) {
     FormattedAddress: address,
     LocationMethod: method,
     Accuracy: { Meters: meters, Kilometers: r(meters / 1000, 3), Miles: r(meters / 1609.344, 3) },
-    GeolocationSourceName: method === "gps" ? "gnss" : method === "wifi" ? "skyhook" : "cell-triangulation",
+    GeolocationSourceName: METHOD_SOURCE[method],
     CellTowerUsedCount: method === "gps" ? 0 : rng.int(1, 4),
     WifiAccessPointUsedCount: method === "wifi" ? rng.int(3, 9) : 0,
   };
@@ -199,7 +206,9 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
     const lat = from.lat + (to.lat - from.lat) * t;
     const lng = from.lng + (to.lng - from.lng) * t;
     const atEnd = i === 0 || i === count - 1;
-    const address = i === 0 ? from.address : i === count - 1 ? to.address : null;
+    let address: string | null = null;
+    if (i === 0) address = from.address;
+    else if (i === count - 1) address = to.address;
 
     const excursion = !atEnd && rng.chance(excursionRate) ? rng.float(6, 12) : 0;
     const ambient = rng.gauss(profile.target, profile.sd) + excursion;
@@ -207,6 +216,9 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
     battery = Math.max(1, battery - rng.int(0, 1));
     const ts = start + i * interval;
     const celsius = tiveGrid(ambient);
+    let estimation = "N/A";
+    if (battery > 60) estimation = "Weeks";
+    else if (battery > 20) estimation = "Days";
 
     const payload: TivePayload = {
       EntityName: device.name,
@@ -218,7 +230,7 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
       Humidity: { Percentage: r(Math.min(95, Math.max(5, rng.gauss(45, 8))), 1) },
       Accelerometer: accelerometer(rng),
       Light: { Lux: atEnd && rng.chance(0.5) ? r(rng.float(50, 400), 1) : 0 },
-      Battery: { Percentage: battery, Estimation: battery > 60 ? "Weeks" : battery > 20 ? "Days" : "N/A", IsCharging: false },
+      Battery: { Percentage: battery, Estimation: estimation, IsCharging: false },
       Shipment: shipment,
       AccountId: device.accountId,
       DeviceId: device.imei,

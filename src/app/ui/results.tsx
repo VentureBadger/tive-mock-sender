@@ -24,7 +24,8 @@ export function parseOrRaw(s: string): unknown {
 
 function httpClass(code: number) {
   if (code === 0 || code >= 500) return "bad";
-  return code < 300 ? "ok" : "warn";
+  if (code < 300) return "ok";
+  return "warn";
 }
 
 function groupIssues(issues: Issue[]) {
@@ -39,18 +40,23 @@ function groupIssues(issues: Issue[]) {
 }
 
 function readingsSummary(readings: NonNullable<ResponseBody["readings"]>) {
-  const outcomes = (kind: "sensor" | "location") =>
-    Object.entries(countBy(readings.map((r) => r[kind].outcome).filter((o) => o !== "dropped")))
-      .map(([k, n]) => `${n} ${k}`)
-      .join(", ") || "none";
-  return `${readings.length} reading${readings.length === 1 ? "" : "s"} · sensor: ${outcomes("sensor")} · location: ${outcomes("location")}`;
+  const outcomes = (kind: "sensor" | "location") => {
+    const kept = readings.map((r) => r[kind].outcome).filter((o) => o !== "dropped");
+    const parts = Object.entries(countBy(kept)).map(([outcome, n]) => `${n} ${outcome}`);
+    if (parts.length === 0) return "none";
+    return parts.join(", ");
+  };
+  const noun = readings.length === 1 ? "reading" : "readings";
+  return `${readings.length} ${noun} · sensor: ${outcomes("sensor")} · location: ${outcomes("location")}`;
 }
 
 export function expectationText(e?: Expectation) {
   if (!e) return "";
-  return [`HTTP ${e.http.join("/")}`, e.status && `status ${e.status}`, e.issue && `issue ${e.issue}`, e.inserted !== undefined && `${e.inserted} new readings`]
-    .filter(Boolean)
-    .join(", ");
+  const parts = [`HTTP ${e.http.join("/")}`];
+  if (e.status) parts.push(`status ${e.status}`);
+  if (e.issue) parts.push(`issue ${e.issue}`);
+  if (e.inserted !== undefined) parts.push(`${e.inserted} new readings`);
+  return parts.join(", ");
 }
 
 export function LogItem({ entry }: { entry: LogEntry }) {

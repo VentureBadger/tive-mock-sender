@@ -8,12 +8,15 @@ const MAX_CONCURRENCY = 20;
 
 function percentile(sorted: number[], p: number) {
   if (sorted.length === 0) return 0;
-  return sorted[Math.min(sorted.length - 1, Math.ceil((p / 100) * sorted.length) - 1)];
+  const rank = Math.ceil((p / 100) * sorted.length) - 1;
+  return sorted[Math.min(sorted.length - 1, rank)];
 }
 
 function int(value: unknown, fallback: number, max: number): number | null {
   if (value === undefined) return fallback;
-  return Number.isInteger(value) && (value as number) >= 1 && (value as number) <= max ? (value as number) : null;
+  if (typeof value !== "number" || !Number.isInteger(value)) return null;
+  if (value < 1 || value > max) return null;
+  return value;
 }
 
 export async function POST(req: Request) {
@@ -49,16 +52,23 @@ export async function POST(req: Request) {
   );
   const wallMs = performance.now() - started;
 
-  const delivered = results.reduce((n, r, i) => n + (r.http_status >= 200 && r.http_status < 300 ? sizes[i] : 0), 0);
   const latencies = results.map((r) => r.latency_ms).sort((a, b) => a - b);
+  let delivered = 0;
   const byHttp: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
-  for (const r of results) {
-    byHttp[r.http_status] = (byHttp[r.http_status] ?? 0) + 1;
+  const add = (counts: Record<string, number>, key: string | number, n: number) => {
+    counts[key] = (counts[key] ?? 0) + n;
+  };
+  results.forEach((r, i) => {
+    if (r.http_status >= 200 && r.http_status < 300) delivered += sizes[i];
+    add(byHttp, r.http_status, 1);
     const body = r.response as { status?: string; summary?: Record<string, number> } | null;
-    if (body?.summary) for (const [k, v] of Object.entries(body.summary)) byStatus[k] = (byStatus[k] ?? 0) + v;
-    else if (body?.status) byStatus[body.status] = (byStatus[body.status] ?? 0) + 1;
-  }
+    if (body?.summary) {
+      for (const [status, n] of Object.entries(body.summary)) add(byStatus, status, n);
+    } else if (body?.status) {
+      add(byStatus, body.status, 1);
+    }
+  });
 
   return Response.json({
     payloads: count,
