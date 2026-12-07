@@ -112,7 +112,7 @@ interface LoadStats {
 
 const tally = (counts: Record<string, number>) => Object.entries(counts).map(([k, v]) => `${k} × ${v}`).join("  ·  ");
 
-export function LoadTab({ busy, run }: { busy: boolean; run: (label: string, work: () => Promise<void>) => void }) {
+export function LoadTab({ busy, run, viaEdge }: { busy: boolean; run: (label: string, work: () => Promise<void>) => void; viaEdge: boolean }) {
   const [count, setCount] = useState(100);
   const [concurrency, setConcurrency] = useState(10);
   const [batchSize, setBatchSize] = useState(1);
@@ -125,7 +125,7 @@ export function LoadTab({ busy, run }: { busy: boolean; run: (label: string, wor
       const res = await fetch("/api/load", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ count, concurrency, batchSize }),
+        body: JSON.stringify({ count, concurrency, batchSize, viaEdge }),
       });
       if (res.ok) setStats(await res.json());
       else setError(`HTTP ${res.status}`);

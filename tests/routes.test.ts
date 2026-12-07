@@ -69,35 +69,69 @@ describe("/api/send", () => {
 });
 
 describe("/api/send through the edge queue", () => {
-  const edge = (requestId: string, events: (polls: number) => unknown[]) => {
+  const edge = (requestId: string, events: (polls: number, polledId: string) => unknown[]) => {
     vi.stubEnv("EDGE_URL", "http://edge/");
     let polls = 0;
     const polled: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": requestId } });
       polls++;
-      polled.push(new URL(url).searchParams.get("request_id") ?? "");
-      return Response.json({ events: events(polls) });
+      const polledId = new URL(url).searchParams.get("request_id") ?? "";
+      polled.push(polledId);
+      return Response.json({ events: events(polls, polledId) });
     });
     return polled;
   };
 
   it("posts to the edge, then polls the API until the event is stored", async () => {
     edge("e1", (polls) => (polls < 2 ? [] : [{ request_id: "e1", status: "accepted", issues: [] }]));
-    const result = await (await send(json("/api/send", { body: "{}" }))).json();
+    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
     expect([result.http_status, result.path, result.response.status]).toEqual([202, "queue", "accepted"]);
   });
 
   it("waits for every batch item under its own request id", async () => {
-    const polled = edge("b1", () => [{ status: "accepted", issues: [] }]);
-    const result = await (await send(json("/api/send", { body: "[{}, {}]" }))).json();
+    const polled = edge("b1", (_, polledId) => (polledId === "b1" ? [] : [{ status: "accepted", issues: [] }]));
+    const result = await (await send(json("/api/send", { body: "[{}, {}]", viaEdge: true }))).json();
     expect([result.response.count, result.response.summary]).toEqual([2, { accepted: 2 }]);
-    expect(polled).toEqual(["b1:0", "b1:1"]);
+    expect(polled).toEqual(["b1", "b1:0", "b1:1"]);
+  });
+
+  it("shows a batch the API rejected as a whole under its own request id", async () => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": "b2" } });
+      if (new URL(url).searchParams.get("request_id") === "b2") return Response.json({ events: [{ request_id: "b2", status: "rejected", issues: [] }] });
+      return Response.json({ events: [] });
+    });
+    const result = await (await send(json("/api/send", { body: '[{"x": 1e999}]', viaEdge: true }))).json();
+    expect([result.error, result.response.status]).toEqual([undefined, "rejected"]);
+  });
+
+  it("sends directly unless asked to use the edge", async () => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      return Response.json({ status: "accepted", issues: [] });
+    });
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
+    expect([result.path, urls.some((u) => u.startsWith("http://edge/"))]).toEqual(["direct", false]);
+  });
+
+  it("does not resend directly when the edge only timed out", async () => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    const urls: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      urls.push(url);
+      throw new DOMException("The operation timed out.", "TimeoutError");
+    });
+    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+    expect([result.error, urls.length]).toEqual(["Timed out after 20s", 1]);
   });
 
   it("prefers the stored event over a duplicate", async () => {
     edge("e2", () => [{ status: "duplicate" }, { status: "accepted" }]);
-    const result = await (await send(json("/api/send", { body: "{}" }))).json();
+    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
     expect([result.error, result.response.status]).toEqual([undefined, "accepted"]);
   });
 
@@ -107,7 +141,7 @@ describe("/api/send through the edge queue", () => {
       if (url.startsWith("http://edge/")) throw new TypeError("fetch failed");
       return Response.json({ status: "accepted", issues: [] });
     });
-    const result = await (await send(json("/api/send", { body: "{}" }))).json();
+    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
     expect([result.path, result.response.status, result.note]).toEqual(["direct", "accepted", "Edge unreachable; sent to the API directly"]);
   });
 });

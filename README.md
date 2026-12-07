@@ -12,16 +12,17 @@ A web app that generates Tive webhook payloads, sends them to the [PAXAFE integr
 | Samples | The 13 payloads provided with the exercise, plus a random generated reading. Load one into the editor, edit it, send it, or send all 13 in order. |
 | Edge cases | 16 scenarios, each with the result a correct integration should give (HTTP code or stored status, and issue code). Results are checked automatically: ✓ expected / ✗ unexpected. |
 | Journey | A device from a simulated fleet (8 trackers, 10 US facilities, 4 temperature profiles: 2–8 °C, frozen, room temperature, LN2 cryo) travelling a lane at a chosen interval, with injected temperature excursions. Sent one at a time or as a single batch request. |
-| Load test | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99 until stored, how fast the edge answered, and counts by HTTP code and ingest status. |
+| Load test | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99 (until stored, through the edge), how fast the edge answered, and counts by HTTP code and ingest status. |
 
 Every result appears in the log with HTTP code, ingest status, whether it was queued, latency, issues, and the full request/response. The ingestion log panel reads `GET /api/events` back from the API, which confirms what was actually stored.
 
 ### Edge-case scenarios
 
 Valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · same time, different reading (conflict) · no Location block · truncated JSON (400) · wrong API key (401).
+
 ### How deliveries are sent
 
-With `EDGE_URL` set, every delivery goes through the API's Cloudflare Worker and queue, the recommended front door for Tive. The Worker answers 202, and the sender polls `GET /api/events?request_id=` (`<id>:0`, `<id>:1`, … for a batch) until the queue consumer has stored it, then shows and checks the stored result. A queued result is checked on its stored status, since the HTTP code is always 202: an expected 4xx means the event must be `rejected`. If the queue is down the Worker delivers directly and passes on the API's own answer; if the Worker itself is unreachable, the sender posts to the API directly and says so. Without `EDGE_URL` (or on a deployment without the Worker), everything goes straight to the synchronous API.
+Deliveries go straight to the synchronous API, which answers with the exact result. With `EDGE_URL` set, a "Send through the edge queue" checkbox sends everything (single, batch and load) through the API's Cloudflare Worker and queue instead, the front door Tive should use. The Worker answers 202, and the sender polls `GET /api/events?request_id=` (`<id>:0`, `<id>:1`, … for a batch) until the queue consumer has stored it (15 s at most), then shows and checks the stored result. A batch the API refused as a whole is found under the batch's own id. A queued result is checked on its stored status, since the HTTP code is always 202: an expected 4xx means the event must be `rejected`. If the queue is down the Worker delivers directly and passes on the API's own answer; if the Worker itself is unreachable, the sender posts to the API directly and says so. A Worker that only timed out is not retried directly, since it may have queued the delivery.
 
 Each scenario run uses a new, never-seen device, so scenarios can't interfere with each other or with earlier traffic.
 
@@ -47,7 +48,7 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 54 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+npm test          # 57 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
                   # each scenario contains exactly the defect it claims to;
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 npm run typecheck && npm run lint
@@ -55,4 +56,4 @@ npm run typecheck && npm run lint
 
 ## Deploy (Vercel)
 
-Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to send through the queue, and `TIVE_WEBHOOK_SECRET` to the API's `TIVE_WEBHOOK_SECRETS` value if it checks signatures: Tive deliveries are then signed with `X-Tive-Signature`, the way a Tive webhook with a secret key signs them.
+Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to offer sending through the queue, and `TIVE_WEBHOOK_SECRET` to the API's `TIVE_WEBHOOK_SECRETS` value if it checks signatures: Tive deliveries are then signed with `X-Tive-Signature`, the way a Tive webhook with a secret key signs them.

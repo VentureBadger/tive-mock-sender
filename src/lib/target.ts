@@ -4,7 +4,7 @@ import type { BatchResponse, EventRow, EventsPage, WebhookResponse } from "./api
 export interface SendResult {
   http_status: number;
   latency_ms: number;
-  capture_ms: number;
+  capture_ms?: number;
   path: "queue" | "direct";
   request_id: string | null;
   response: WebhookResponse | EventRow | string | null;
@@ -48,19 +48,18 @@ async function timedPost(url: string, body: string, key: string): Promise<SendRe
     });
     const response = parseJsonOrText(await res.text());
     const requestId = res.headers.get("x-request-id");
-    const ms = elapsed();
-    return { http_status: res.status, latency_ms: ms, capture_ms: ms, path: "direct", request_id: requestId, response, sent_at: sentAt };
+    return { http_status: res.status, latency_ms: elapsed(), path: "direct", request_id: requestId, response, sent_at: sentAt };
   } catch (err) {
     const { name, message, cause } = err as Error & { cause?: { code?: string; message?: string } };
     let error = message;
     const reason = cause?.code ?? cause?.message;
     if (reason) error = `${message}: ${reason}`;
-    if (name === "TimeoutError") error = "Timed out after 20s";
-    const ms = elapsed();
-    return { http_status: 0, latency_ms: ms, capture_ms: ms, path: "direct", request_id: null, response: null, sent_at: sentAt, error };
+    if (name === "TimeoutError") error = TIMED_OUT;
+    return { http_status: 0, latency_ms: elapsed(), path: "direct", request_id: null, response: null, sent_at: sentAt, error };
   }
 }
 
+const TIMED_OUT = "Timed out after 20s";
 const POLL_MS = 250;
 const PROCESS_TIMEOUT_MS = 15_000;
 const INVALID_KEY = "pxf_definitely_not_a_valid_key";
@@ -82,28 +81,32 @@ async function findEvent(url: string, key: string, requestId: string): Promise<E
   }
 }
 
-function itemRequestIds(body: string, requestId: string): string[] {
+function batchLength(body: string): number | null {
   let parsed: unknown;
   try {
     parsed = JSON.parse(body);
   } catch {
-    return [requestId];
+    return null;
   }
-  if (!Array.isArray(parsed) || parsed.length < 1 || parsed.length > 100) return [requestId];
-  return parsed.map((_, i) => `${requestId}:${i}`);
+  if (!Array.isArray(parsed)) return null;
+  return parsed.length;
 }
 
-async function waitForEvents(requestIds: string[], elapsed: () => number): Promise<(EventRow | null)[]> {
+async function waitForEvents(requestId: string, itemCount: number, elapsed: () => number): Promise<EventRow | (EventRow | null)[] | null> {
   const { url, key } = target();
-  const found: (EventRow | null)[] = requestIds.map(() => null);
+  const items: (EventRow | null)[] = new Array(itemCount).fill(null);
   while (elapsed() < PROCESS_TIMEOUT_MS) {
-    for (const [i, requestId] of requestIds.entries()) {
-      if (!found[i]) found[i] = await findEvent(url, key, requestId);
+    const whole = await findEvent(url, key, requestId);
+    if (whole) return whole;
+    for (let i = 0; i < itemCount; i++) {
+      if (elapsed() >= PROCESS_TIMEOUT_MS) break;
+      if (!items[i]) items[i] = await findEvent(url, key, `${requestId}:${i}`);
     }
-    if (found.every((e) => e !== null)) break;
+    if (itemCount > 0 && items.every((e) => e !== null)) return items;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  return found;
+  if (itemCount > 0) return items;
+  return null;
 }
 
 function batchOf(requestId: string, events: (EventRow | null)[]): BatchResponse {
@@ -125,29 +128,32 @@ async function deliverViaQueue(body: string, edge: string, key: string): Promise
   const started = performance.now();
   const elapsed = () => Math.round(performance.now() - started);
   const captured = await timedPost(`${edge}/api/webhook/tive`, body, key);
-  if (captured.http_status === 0) return null;
+  const unreachable = captured.http_status === 0 && captured.error !== TIMED_OUT;
+  if (unreachable) return null;
   if (captured.http_status !== 202 || !captured.request_id) return captured;
 
-  const requestIds = itemRequestIds(body, captured.request_id);
-  const events = await waitForEvents(requestIds, elapsed);
-  const result: SendResult = { ...captured, path: "queue", latency_ms: elapsed() };
-  const isBatch = requestIds[0] !== captured.request_id;
-  if (isBatch) {
-    result.response = batchOf(captured.request_id, events);
+  const result: SendResult = { ...captured, path: "queue", capture_ms: captured.latency_ms };
+  const itemCount = batchLength(body) ?? 0;
+  const found = await waitForEvents(captured.request_id, itemCount, elapsed);
+  result.latency_ms = elapsed();
+  let missing = found === null;
+  if (Array.isArray(found)) {
+    result.response = batchOf(captured.request_id, found);
+    missing = found.some((e) => e === null);
   } else {
-    result.response = events[0];
+    result.response = found;
   }
-  if (events.some((e) => e === null)) {
-    result.error = `Queued at the edge but not processed within ${PROCESS_TIMEOUT_MS / 1000} s`;
+  if (missing) {
+    result.error = `Queued at the edge but not stored within ${PROCESS_TIMEOUT_MS / 1000} s; the API may be refusing it (see the edge logs)`;
   }
   return result;
 }
 
-export async function deliver(body: string, opts: { invalidKey?: boolean } = {}): Promise<SendResult> {
+export async function deliver(body: string, opts: { invalidKey?: boolean; viaEdge?: boolean } = {}): Promise<SendResult> {
   const { url, edge, key } = target();
   let apiKey = key;
   if (opts.invalidKey) apiKey = INVALID_KEY;
-  if (edge) {
+  if (opts.viaEdge && edge) {
     const viaQueue = await deliverViaQueue(body, edge, apiKey);
     if (viaQueue) return viaQueue;
     const direct = await timedPost(`${url}/api/webhook/tive`, body, apiKey);

@@ -5,7 +5,7 @@ export const maxDuration = 60;
 
 const MAX_COUNT = 300;
 const MAX_CONCURRENCY = 20;
-const STORED_STATUSES = ["accepted", "partial", "duplicate", "conflict"];
+const PROCESSED_STATUSES = ["accepted", "partial", "duplicate", "conflict"];
 
 function percentile(sorted: number[], p: number) {
   if (sorted.length === 0) return 0;
@@ -29,6 +29,7 @@ export async function POST(req: Request) {
   if (count === null || concurrency === null || batchSize === null) {
     return Response.json({ error: `count (1-${MAX_COUNT}), concurrency (1-${MAX_CONCURRENCY}) and batchSize (1-100) must be whole numbers` }, { status: 400 });
   }
+  const viaEdge = input.viaEdge === true;
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
 
   const payloads = Array.from({ length: count }, (_, i) => generatePayload(seed + i));
@@ -47,14 +48,18 @@ export async function POST(req: Request) {
     Array.from({ length: Math.min(concurrency, bodies.length) }, async () => {
       while (next < bodies.length) {
         const i = next++;
-        results[i] = await deliver(bodies[i]);
+        results[i] = await deliver(bodies[i], { viaEdge });
       }
     }),
   );
   const wallMs = performance.now() - started;
 
   const latencies = results.map((r) => r.latency_ms).sort((a, b) => a - b);
-  const captures = results.map((r) => r.capture_ms).sort((a, b) => a - b);
+  const captures: number[] = [];
+  for (const r of results) {
+    if (r.capture_ms !== undefined) captures.push(r.capture_ms);
+  }
+  captures.sort((a, b) => a - b);
   let delivered = 0;
   const byHttp: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
@@ -67,13 +72,13 @@ export async function POST(req: Request) {
     if (body?.summary) {
       for (const [status, n] of Object.entries(body.summary)) {
         add(byStatus, status, n);
-        if (STORED_STATUSES.includes(status)) delivered += n;
+        if (PROCESSED_STATUSES.includes(status)) delivered += n;
       }
       return;
     }
     if (!body?.status) return;
     add(byStatus, body.status, 1);
-    if (STORED_STATUSES.includes(body.status)) delivered += sizes[i];
+    if (PROCESSED_STATUSES.includes(body.status)) delivered += sizes[i];
   });
 
   return Response.json({
@@ -83,7 +88,7 @@ export async function POST(req: Request) {
     batch_size: batchSize,
     wall_ms: Math.round(wallMs),
     payloads_per_sec: Number(((delivered / wallMs) * 1000).toFixed(1)),
-    queued: results.filter((r) => r.path === "queue").length,
+    queued: captures.length,
     capture_ms: { p50: percentile(captures, 50), p95: percentile(captures, 95) },
     latency_ms: {
       min: latencies[0],

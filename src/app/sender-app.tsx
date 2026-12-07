@@ -30,7 +30,7 @@ function probeHealth(): Promise<"ok" | "down"> {
 const HEALTH_LABELS = { unknown: "checking…", ok: "API healthy", down: "API unreachable" };
 
 function failed(error: string, response: string | null = null): SendResult {
-  return { http_status: 0, latency_ms: 0, capture_ms: 0, path: "direct", request_id: null, response, sent_at: new Date().toISOString(), error };
+  return { http_status: 0, latency_ms: 0, path: "direct", request_id: null, response, sent_at: new Date().toISOString(), error };
 }
 
 export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targetUrl: string; keyConfigured: boolean; edgeUrl: string | null }) {
@@ -39,6 +39,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
   const [editorLabel, setEditorLabel] = useState(samples.payloads[0].name);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
+  const [viaEdge, setViaEdge] = useState(false);
   const [health, setHealth] = useState<"unknown" | "ok" | "down">("unknown");
   const [events, setEvents] = useState<EventRow[]>([]);
   const [eventsError, setEventsError] = useState<string | null>(null);
@@ -78,7 +79,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
       const res = await fetch("/api/send", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ body, invalidKey: opts.invalidKey }),
+        body: JSON.stringify({ body, invalidKey: opts.invalidKey, viaEdge }),
       });
       if (res.ok) {
         result = (await res.json()) as SendResult;
@@ -138,14 +139,18 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
         <div className="target">
           <span className={`dot ${health}`} aria-hidden />
           <div>
-            <div className="target-url">{edgeUrl ?? targetUrl}</div>
+            <div className="target-url">{targetUrl}</div>
             <div className="muted small">
-              {edgeUrl && "via the edge queue · "}
               {HEALTH_LABELS[health]}
               {!keyConfigured && " · no API key configured"}
               {" · "}
               <button className="link" onClick={checkHealth}>recheck</button>
             </div>
+            {edgeUrl && (
+              <label className="muted small" title={edgeUrl}>
+                <input type="checkbox" checked={viaEdge} onChange={(e) => setViaEdge(e.target.checked)} /> Send through the edge queue
+              </label>
+            )}
           </div>
         </div>
       </header>
@@ -198,7 +203,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
               }
             />
           </div>
-          <div hidden={tab !== "load"}><LoadTab busy={busy !== null} run={run} /></div>
+          <div hidden={tab !== "load"}><LoadTab busy={busy !== null} run={run} viaEdge={viaEdge} /></div>
 
           {tab === "samples" && (
             <div className="editor">
