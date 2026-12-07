@@ -9,18 +9,19 @@ A web app that generates Tive webhook payloads, sends them to the [PAXAFE integr
 
 | Tab | Purpose |
 |---|---|
-| Samples | The 13 payloads provided with the exercise. Load one into the editor, edit it, send it, or send all 13 in order. |
-| Generate | A realistic reading from a simulated fleet (8 trackers, 10 US facilities, 4 temperature profiles: 2–8 °C, frozen, room temperature, LN2 cryo). |
-| Edge cases | 17 scenarios (18 with the edge queue), each with the response a correct integration should give (HTTP code, ingest status, issue code, readings stored). Responses are checked automatically: ✓ expected / ✗ unexpected. |
-| Journey | A device travelling a lane at a chosen interval, with injected temperature excursions. Sent one at a time or as a single batch request. |
-| Load test | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99, and counts by HTTP code and ingest status. |
+| Samples | The 13 payloads provided with the exercise, plus a random generated reading. Load one into the editor, edit it, send it, or send all 13 in order. |
+| Edge cases | 16 scenarios, each with the result a correct integration should give (HTTP code or stored status, and issue code). Results are checked automatically: ✓ expected / ✗ unexpected. |
+| Journey | A device from a simulated fleet (8 trackers, 10 US facilities, 4 temperature profiles: 2–8 °C, frozen, room temperature, LN2 cryo) travelling a lane at a chosen interval, with injected temperature excursions. Sent one at a time or as a single batch request. |
+| Load test | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99 until stored, how fast the edge answered, and counts by HTTP code and ingest status. |
 
-Every response appears in the log with HTTP code, ingest status, latency, issues, and the full request/response. The ingestion log panel reads `GET /api/events` back from the API, which confirms what was actually stored.
+Every result appears in the log with HTTP code, ingest status, whether it was queued, latency, issues, and the full request/response. The ingestion log panel reads `GET /api/events` back from the API, which confirms what was actually stored.
 
 ### Edge-case scenarios
 
-Valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · same time, different reading (conflict) · impossible travel (LA → Boston in 30 min) · no Location block · truncated JSON (400) · wrong API key (401).
-Edge queue (only when `EDGE_URL` is set): the payload goes to the API's Cloudflare Worker, which answers 202 (or passes on the API's own answer if it had to deliver directly); the sender then polls `GET /api/events?request_id=` until the queue consumer has stored it, and checks the stored status.
+Valid reading · epoch in seconds · numbers as strings · disconnected probe (−32768) · latitude 95 · Null Island (0,0) · `EntryTimeUtc` with a timezone bug · DeviceName only, known device (IMEI resolved) · DeviceName only, unknown device (422) · malformed IMEI · timestamp 3 days in the future · exact replay (webhook retry) · same time, different reading (conflict) · no Location block · truncated JSON (400) · wrong API key (401).
+### How deliveries are sent
+
+With `EDGE_URL` set, every delivery goes through the API's Cloudflare Worker and queue, the recommended front door for Tive. The Worker answers 202, and the sender polls `GET /api/events?request_id=` (`<id>:0`, `<id>:1`, … for a batch) until the queue consumer has stored it, then shows and checks the stored result. A queued result is checked on its stored status, since the HTTP code is always 202: an expected 4xx means the event must be `rejected`. If the queue is down the Worker delivers directly and passes on the API's own answer; if the Worker itself is unreachable, the sender posts to the API directly and says so. Without `EDGE_URL` (or on a deployment without the Worker), everything goes straight to the synchronous API.
 
 Each scenario run uses a new, never-seen device, so scenarios can't interfere with each other or with earlier traffic.
 
@@ -30,7 +31,7 @@ Each scenario run uses a new, never-seen device, so scenarios can't interfere wi
 - The target is fixed by configuration. The UI can't redirect requests to another host, so the public deployment can't be used to relay requests to arbitrary URLs. The read proxy only allows `health`, `events`, `events/:id` and `readings`.
 - Bodies are sent verbatim. The editor sends exactly what you type, invalid JSON included, so the API's error handling can be tested.
 - Repeatable data. The generator uses a seeded PRNG (mulberry32), so a seed always produces the same payloads. Values stay consistent with each other: `Temperature` sits on Tive's 1/16 °C grid with a matching Fahrenheit value, accuracy matches location method, battery only drains, and timestamps have whole-second resolution like Tive's.
-- Load is measured server-side. Latency is timed sender → API, not through the user's browser.
+- Load is measured server-side, not through the user's browser. Through the edge, latency runs until each payload is stored.
 - Password-protected when deployed. With `SENDER_PASSWORD` set, `src/proxy.ts` requires HTTP Basic auth on every page and route (compared in constant time); on Vercel the app refuses to run without it. Otherwise anyone with the URL could read every stored payload through the proxy, or flood the API through the load test using the sender's key. The sender's POST routes also require `Content-Type: application/json`, which a cross-site form can't send.
 
 ## Run locally
@@ -46,7 +47,7 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 55 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+npm test          # 54 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
                   # each scenario contains exactly the defect it claims to;
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 npm run typecheck && npm run lint
@@ -54,4 +55,4 @@ npm run typecheck && npm run lint
 
 ## Deploy (Vercel)
 
-Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to enable the edge scenario, and `TIVE_WEBHOOK_SECRET` to the API's `TIVE_WEBHOOK_SECRETS` value if it checks signatures: Tive deliveries are then signed with `X-Tive-Signature`, the way a Tive webhook with a secret key signs them.
+Import the repo and set `INTEGRATION_API_URL` (e.g. `https://<integration-api>.vercel.app`), `INTEGRATION_API_KEY` (a generated key, never the local dev key) and `SENDER_PASSWORD`. Set `EDGE_URL` to the deployed Worker to send through the queue, and `TIVE_WEBHOOK_SECRET` to the API's `TIVE_WEBHOOK_SECRETS` value if it checks signatures: Tive deliveries are then signed with `X-Tive-Signature`, the way a Tive webhook with a secret key signs them.

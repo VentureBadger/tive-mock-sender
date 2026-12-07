@@ -39,15 +39,8 @@ function groupIssues(issues: Issue[]) {
   return [...groups.entries()];
 }
 
-function readingsSummary(readings: NonNullable<ResponseBody["readings"]>) {
-  const outcomes = (kind: "sensor" | "location") => {
-    const kept = readings.map((r) => r[kind].outcome).filter((o) => o !== "dropped");
-    const parts = Object.entries(countBy(kept)).map(([outcome, n]) => `${n} ${outcome}`);
-    if (parts.length === 0) return "none";
-    return parts.join(", ");
-  };
-  const noun = readings.length === 1 ? "reading" : "readings";
-  return `${readings.length} ${noun} · sensor: ${outcomes("sensor")} · location: ${outcomes("location")}`;
+function readingSummary(reading: NonNullable<ResponseBody["reading"]>) {
+  return `sensor: ${reading.sensor.outcome} · location: ${reading.location.outcome}`;
 }
 
 export function expectationText(e?: Expectation) {
@@ -55,7 +48,6 @@ export function expectationText(e?: Expectation) {
   const parts = [`HTTP ${e.http.join("/")}`];
   if (e.status) parts.push(`status ${e.status}`);
   if (e.issue) parts.push(`issue ${e.issue}`);
-  if (e.inserted !== undefined) parts.push(`${e.inserted} new readings`);
   return parts.join(", ");
 }
 
@@ -67,6 +59,7 @@ export function LogItem({ entry }: { entry: LogEntry }) {
         <span className={`badge ${httpClass(entry.http_status)}`}>{entry.http_status || "ERR"}</span>
         {body.status && <span className={`badge status-${body.status}`}>{body.status}</span>}
         <span className="entry-label">{entry.label}</span>
+        {entry.path === "queue" && <span className="badge">queued</span>}
         <span className="muted small nowrap">{entry.latency_ms} ms</span>
         {entry.pass !== undefined && (
           <span className={entry.pass ? "pass small nowrap" : "fail small nowrap"} title={expectationText(entry.expect)}>
@@ -75,9 +68,10 @@ export function LogItem({ entry }: { entry: LogEntry }) {
         )}
       </div>
       {entry.error && <div className="fail small">{entry.error}</div>}
+      {entry.note && <div className="small muted">{entry.note}</div>}
       {body.message && !body.status && <div className="small">{body.message}</div>}
       {body.summary && <div className="small muted">batch: {Object.entries(body.summary).map(([k, v]) => `${k} × ${v}`).join(" · ")}</div>}
-      {body.readings && body.readings.length > 0 && <div className="small muted">{readingsSummary(body.readings)}</div>}
+      {body.reading && <div className="small muted">{readingSummary(body.reading)}</div>}
       {body.issues && body.issues.length > 0 && (
         <ul className="issues">
           {groupIssues(body.issues).map(([key, g]) => (

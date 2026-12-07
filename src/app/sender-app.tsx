@@ -2,15 +2,15 @@
 
 import { useEffect, useState } from "react";
 import samples from "@/data/sample-tive-payloads.json";
-import { meetsExpectation, scenariosFor, type Expectation, type Scenario } from "@/lib/scenarios";
+import { generatePayload } from "@/lib/generator";
+import { meetsExpectation, SCENARIOS, type Expectation, type Scenario } from "@/lib/scenarios";
 import type { SendResult } from "@/lib/target";
 import type { EventRow, EventsPage, IngestStatus } from "@/lib/api-types";
 import { EventsTable, LogItem, parseOrRaw, pretty, type LogEntry } from "./ui/results";
-import { GenerateTab, JourneyTab, LoadTab, SamplesTab, ScenariosTab } from "./ui/tabs";
+import { JourneyTab, LoadTab, SamplesTab, ScenariosTab } from "./ui/tabs";
 
 const TABS = {
   samples: "Samples",
-  generate: "Generate",
   scenarios: "Edge cases",
   journey: "Journey",
   load: "Load test",
@@ -30,11 +30,10 @@ function probeHealth(): Promise<"ok" | "down"> {
 const HEALTH_LABELS = { unknown: "checking…", ok: "API healthy", down: "API unreachable" };
 
 function failed(error: string, response: string | null = null): SendResult {
-  return { http_status: 0, latency_ms: 0, request_id: null, response, sent_at: new Date().toISOString(), error };
+  return { http_status: 0, latency_ms: 0, capture_ms: 0, path: "direct", request_id: null, response, sent_at: new Date().toISOString(), error };
 }
 
-export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: { targetUrl: string; keyConfigured: boolean; edgeConfigured: boolean }) {
-  const scenarios = scenariosFor(edgeConfigured);
+export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targetUrl: string; keyConfigured: boolean; edgeUrl: string | null }) {
   const [tab, setTab] = useState<Tab>("samples");
   const [editor, setEditor] = useState(() => pretty(samples.payloads[0].payload));
   const [editorLabel, setEditorLabel] = useState(samples.payloads[0].name);
@@ -73,13 +72,13 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
     probeHealth().then(setHealth);
   }, []);
 
-  async function send(label: string, body: string, opts: { invalidKey?: boolean; viaEdge?: boolean; expect?: Expectation } = {}) {
+  async function send(label: string, body: string, opts: { invalidKey?: boolean; expect?: Expectation } = {}) {
     let result: SendResult;
     try {
       const res = await fetch("/api/send", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ body, invalidKey: opts.invalidKey, viaEdge: opts.viaEdge }),
+        body: JSON.stringify({ body, invalidKey: opts.invalidKey }),
       });
       if (res.ok) {
         result = (await res.json()) as SendResult;
@@ -89,7 +88,8 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
     } catch (err) {
       result = failed(String(err));
     }
-    const pass = opts.expect ? meetsExpectation(opts.expect, result.http_status, result.response) : undefined;
+    let pass: boolean | undefined;
+    if (opts.expect) pass = meetsExpectation(opts.expect, result);
     const entry: LogEntry = { ...result, id: nextId++, label, request: body, expect: opts.expect, pass };
     setLog((prev) => [entry, ...prev].slice(0, 200));
     return entry;
@@ -111,7 +111,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
   async function runScenario(s: Scenario) {
     for (const step of s.build(Date.now() + Math.floor(Math.random() * 1e6))) {
       const body = typeof step.body === "string" ? step.body : JSON.stringify(step.body);
-      await send(`${s.label}: ${step.label}`, body, { invalidKey: step.invalidKey, viaEdge: step.viaEdge, expect: step.expect });
+      await send(`${s.label}: ${step.label}`, body, { invalidKey: step.invalidKey, expect: step.expect });
     }
   }
 
@@ -138,8 +138,9 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
         <div className="target">
           <span className={`dot ${health}`} aria-hidden />
           <div>
-            <div className="target-url">{targetUrl}</div>
+            <div className="target-url">{edgeUrl ?? targetUrl}</div>
             <div className="muted small">
+              {edgeUrl && "via the edge queue · "}
               {HEALTH_LABELS[health]}
               {!keyConfigured && " · no API key configured"}
               {" · "}
@@ -163,6 +164,10 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
             <SamplesTab
               busy={busy !== null}
               onLoad={loadIntoEditor}
+              onRandom={() => {
+                const p = generatePayload();
+                loadIntoEditor(`Random ${p.DeviceName}`, p);
+              }}
               onSendAll={() =>
                 run("samples", async () => {
                   for (const s of samples.payloads) await send(s.name, JSON.stringify(s.payload));
@@ -170,15 +175,14 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
               }
             />
           </div>
-          <div hidden={tab !== "generate"}><GenerateTab onGenerate={(p, label) => loadIntoEditor(label, p)} /></div>
           <div hidden={tab !== "scenarios"}>
             <ScenariosTab
-              scenarios={scenarios}
+              scenarios={SCENARIOS}
               busy={busy}
               onRun={(s) => run(s.id, () => runScenario(s))}
               onRunAll={() =>
                 run("all", async () => {
-                  for (const s of scenarios) await runScenario(s);
+                  for (const s of SCENARIOS) await runScenario(s);
                 })
               }
             />
@@ -196,7 +200,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeConfigured }: 
           </div>
           <div hidden={tab !== "load"}><LoadTab busy={busy !== null} run={run} /></div>
 
-          {(tab === "samples" || tab === "generate") && (
+          {tab === "samples" && (
             <div className="editor">
               <div className="editor-head">
                 <input className="label-input" value={editorLabel} onChange={(e) => setEditorLabel(e.target.value)} aria-label="Request label" />

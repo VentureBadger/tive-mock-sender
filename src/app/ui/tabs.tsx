@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import samples from "@/data/sample-tive-payloads.json";
-import { FLEET, generateJourney, generatePayload, PLACES, PROFILES, type TivePayload } from "@/lib/generator";
+import { FLEET, generateJourney, PLACES, PROFILES, type TivePayload } from "@/lib/generator";
 import type { Scenario } from "@/lib/scenarios";
 import { clamp, NumberField, Select, Stat } from "./fields";
 
@@ -11,12 +11,15 @@ const PROFILE_OPTIONS = PROFILES.map((p) => [p.id, p.label] as const);
 const PLACE_OPTIONS = PLACES.map((p, i) => [i, p.name] as const);
 const profileById = (id: ProfileId) => PROFILES.find((p) => p.id === id)!;
 
-export function SamplesTab({ onLoad, onSendAll, busy }: { onLoad: (name: string, p: unknown) => void; onSendAll: () => void; busy: boolean }) {
+export function SamplesTab({ onLoad, onRandom, onSendAll, busy }: { onLoad: (name: string, p: unknown) => void; onRandom: () => void; onSendAll: () => void; busy: boolean }) {
   return (
     <div className="tab-body">
       <div className="row between">
         <p className="muted small">The {samples.payloads.length} sample payloads from the exercise, several deliberately broken. Click one to load it.</p>
-        <button className="ghost" disabled={busy} onClick={onSendAll}>Send all {samples.payloads.length}</button>
+        <div className="row">
+          <button className="ghost" onClick={onRandom}>Random reading</button>
+          <button className="ghost" disabled={busy} onClick={onSendAll}>Send all {samples.payloads.length}</button>
+        </div>
       </div>
       <ul className="chips">
         {samples.payloads.map((s) => (
@@ -25,32 +28,6 @@ export function SamplesTab({ onLoad, onSendAll, busy }: { onLoad: (name: string,
           </li>
         ))}
       </ul>
-    </div>
-  );
-}
-
-export function GenerateTab({ onGenerate }: { onGenerate: (p: TivePayload, label: string) => void }) {
-  const [profile, setProfile] = useState<ProfileId>(PROFILES[0].id);
-  const [device, setDevice] = useState(FLEET[0].imei);
-  const generate = () => {
-    const [p] = generateJourney({ readings: 1, device: FLEET.find((d) => d.imei === device), profile: profileById(profile), startMs: Date.now() - 60_000 });
-    onGenerate(p, `Generated ${p.DeviceName}`);
-  };
-  const surprise = () => {
-    const p = generatePayload();
-    onGenerate(p, `Random ${p.DeviceName}`);
-  };
-  return (
-    <div className="tab-body">
-      <p className="muted small">A realistic reading from the simulated fleet, following tive-incoming-schema.json.</p>
-      <div className="form">
-        <Select label="Device" value={device} options={FLEET.map((d) => [d.imei, `${d.name} · ${d.imei}`] as const)} onChange={setDevice} />
-        <Select label="Product profile" value={profile} options={PROFILE_OPTIONS} onChange={setProfile} />
-      </div>
-      <div className="row">
-        <button className="ghost" onClick={generate}>Generate reading</button>
-        <button className="ghost" onClick={surprise}>Surprise me</button>
-      </div>
     </div>
   );
 }
@@ -125,6 +102,8 @@ export function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: TivePa
 interface LoadStats {
   payloads_per_sec: number;
   wall_ms: number;
+  queued: number;
+  capture_ms: { p50: number; p95: number };
   latency_ms: { p50: number; p95: number; p99: number };
   http: Record<string, number>;
   ingest_status: Record<string, number>;
@@ -154,7 +133,7 @@ export function LoadTab({ busy, run }: { busy: boolean; run: (label: string, wor
 
   return (
     <div className="tab-body">
-      <p className="muted small">A burst of generated readings sent from the sender&apos;s server, with latency measured sender → API.</p>
+      <p className="muted small">A burst of generated readings sent from the sender&apos;s server. Through the edge, latency runs until each reading is stored; capture is how fast the Worker answered.</p>
       <div className="form">
         <NumberField label="Payloads (≤300)" value={count} min={1} max={300} onChange={setCount} />
         <NumberField label="Concurrency (≤20)" value={concurrency} min={1} max={20} onChange={setConcurrency} />
@@ -169,6 +148,7 @@ export function LoadTab({ busy, run }: { busy: boolean; run: (label: string, wor
           <Stat label="p95" value={`${stats.latency_ms.p95} ms`} />
           <Stat label="p99" value={`${stats.latency_ms.p99} ms`} />
           <Stat label="Wall time" value={`${(stats.wall_ms / 1000).toFixed(1)} s`} />
+          {stats.queued > 0 && <Stat label="Capture p50 / p95" value={`${stats.capture_ms.p50} / ${stats.capture_ms.p95} ms`} />}
           <div className="stat wide">
             <div className="muted small">HTTP</div>
             <div>{tally(stats.http)}</div>

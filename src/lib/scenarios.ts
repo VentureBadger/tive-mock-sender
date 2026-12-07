@@ -1,26 +1,24 @@
-import { createRng, FLEET, generateJourney, PLACES, type TivePayload } from "./generator";
+import { createRng, FLEET, generateJourney, type TivePayload } from "./generator";
 import type { IngestResponse } from "./api-types";
+import type { SendResult } from "./target";
 
 export interface Step {
   label: string;
   body: string | object;
   expect: Expectation;
   invalidKey?: boolean;
-  viaEdge?: boolean;
 }
 
 export interface Expectation {
   http: number[];
   status?: string;
   issue?: string;
-  inserted?: number;
 }
 
 export interface Scenario {
   id: string;
   label: string;
   description: string;
-  needsEdge?: boolean;
   build: (seed: number) => Step[];
 }
 
@@ -180,22 +178,6 @@ export const SCENARIOS: Scenario[] = [
     },
   },
   {
-    id: "teleport",
-    label: "Impossible travel",
-    description: "Same device reports Los Angeles, then Boston 30 minutes later.",
-    build: (seed) => {
-      const rng = createRng(seed);
-      const device = freshDevice(seed);
-      const start = Date.now() - 2 * 3_600_000 - rng.int(0, 3_600) * 1000;
-      const la = generateJourney({ seed, device, from: PLACES[8], to: PLACES[8], readings: 1, startMs: start })[0];
-      const bos = generateJourney({ seed: seed + 1, device, from: PLACES[2], to: PLACES[2], readings: 1, startMs: start + 30 * 60_000 })[0];
-      return [
-        tive("fix in Los Angeles", la, { http: [200], status: "accepted" }),
-        tive("fix in Boston, +30 min", bos, { http: [200], status: "accepted", issue: "IMPLAUSIBLE_MOVEMENT" }),
-      ];
-    },
-  },
-  {
     id: "missing-location",
     label: "No Location block",
     description: "Location omitted entirely: store the sensor reading, report the gap.",
@@ -219,24 +201,23 @@ export const SCENARIOS: Scenario[] = [
     description: "Sent with an invalid key.",
     build: (seed) => [{ ...tive("invalid key", base(seed), { http: [401] }), invalidKey: true }],
   },
-  {
-    id: "edge-queue",
-    label: "Through the edge queue",
-    description: "Captured by the Cloudflare Worker (202), then delivered by the queue consumer; the sender waits for the stored result. If the queue is down the Worker delivers directly (200).",
-    needsEdge: true,
-    build: (seed) => [{ ...tive("queued at the edge", base(seed), { http: [202, 200], status: "accepted" }), viaEdge: true }],
-  },
 ];
 
-export const scenariosFor = (edge: boolean) => SCENARIOS.filter((s) => edge || !s.needsEdge);
+function asObject(body: unknown): Partial<IngestResponse> {
+  if (body && typeof body === "object") return body as Partial<IngestResponse>;
+  return {};
+}
 
-export function meetsExpectation(expect: Expectation, httpStatus: number, body: unknown): boolean {
-  if (!expect.http.includes(httpStatus)) return false;
-  const b = (body && typeof body === "object" ? body : {}) as Partial<IngestResponse>;
-  if (expect.status && b.status !== expect.status) return false;
-  if (expect.issue && !(b.issues ?? []).some((i) => i.code === expect.issue)) return false;
-  if (expect.inserted !== undefined && (b.readings ?? []).filter((r) => r.sensor?.outcome === "inserted").length !== expect.inserted) {
+export function meetsExpectation(expect: Expectation, result: Pick<SendResult, "http_status" | "path" | "response">): boolean {
+  const body = asObject(result.response);
+  if (result.path === "queue") {
+    const expectsRejection = expect.http.every((code) => code >= 400);
+    const rejected = body.status === "rejected";
+    if (!expect.status && expectsRejection !== rejected) return false;
+  } else if (!expect.http.includes(result.http_status)) {
     return false;
   }
+  if (expect.status && body.status !== expect.status) return false;
+  if (expect.issue && !(body.issues ?? []).some((i) => i.code === expect.issue)) return false;
   return true;
 }

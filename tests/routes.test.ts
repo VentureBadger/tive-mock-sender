@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { POST as load } from "@/app/api/load/route";
 import { GET as proxyGet } from "@/app/api/proxy/route";
 import { POST as send } from "@/app/api/send/route";
-import { freshDevice, meetsExpectation, SCENARIOS, scenariosFor } from "@/lib/scenarios";
+import { freshDevice } from "@/lib/scenarios";
 import { proxy } from "@/proxy";
 
 const json = (url: string, data: unknown) =>
@@ -68,47 +68,50 @@ describe("/api/send", () => {
   });
 });
 
-describe("/api/send via the edge queue", () => {
-  it("is refused when EDGE_URL is not configured", async () => {
-    expect((await send(json("/api/send", { body: "{}", viaEdge: true }))).status).toBe(400);
-    expect(calls).toEqual([]);
-  });
+describe("/api/send through the edge queue", () => {
+  const edge = (requestId: string, events: (polls: number) => unknown[]) => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    let polls = 0;
+    const polled: string[] = [];
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": requestId } });
+      polls++;
+      polled.push(new URL(url).searchParams.get("request_id") ?? "");
+      return Response.json({ events: events(polls) });
+    });
+    return polled;
+  };
 
   it("posts to the edge, then polls the API until the event is stored", async () => {
-    vi.stubEnv("EDGE_URL", "http://edge/");
-    let polls = 0;
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": "e1" } });
-      polls++;
-      return Response.json({ events: polls < 2 ? [] : [{ request_id: "e1", status: "accepted", issues: [] }] });
-    });
-    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
-    expect([result.http_status, result.request_id, result.response.status, polls]).toEqual([202, "e1", "accepted", 2]);
+    edge("e1", (polls) => (polls < 2 ? [] : [{ request_id: "e1", status: "accepted", issues: [] }]));
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
+    expect([result.http_status, result.path, result.response.status]).toEqual([202, "queue", "accepted"]);
   });
 
-  it("refuses a batch, whose items are stored under their own request ids", async () => {
-    vi.stubEnv("EDGE_URL", "http://edge/");
-    expect((await send(json("/api/send", { body: "[{}]", viaEdge: true }))).status).toBe(400);
-    expect(calls).toEqual([]);
+  it("waits for every batch item under its own request id", async () => {
+    const polled = edge("b1", () => [{ status: "accepted", issues: [] }]);
+    const result = await (await send(json("/api/send", { body: "[{}, {}]" }))).json();
+    expect([result.response.count, result.response.summary]).toEqual([2, { accepted: 2 }]);
+    expect(polled).toEqual(["b1:0", "b1:1"]);
   });
 
-  it("keeps polling through a failed poll and prefers the stored event over a duplicate", async () => {
-    vi.stubEnv("EDGE_URL", "http://edge/");
-    let polls = 0;
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": "e2" } });
-      if (++polls === 1) throw new TypeError("fetch failed");
-      return Response.json({ events: [{ status: "duplicate" }, { status: "accepted" }] });
-    });
-    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+  it("prefers the stored event over a duplicate", async () => {
+    edge("e2", () => [{ status: "duplicate" }, { status: "accepted" }]);
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
     expect([result.error, result.response.status]).toEqual([undefined, "accepted"]);
   });
 
-  it("is only offered when the edge is configured", () => {
-    expect(scenariosFor(false).map((s) => s.id)).not.toContain("edge-queue");
-    expect(scenariosFor(true)).toHaveLength(SCENARIOS.length);
+  it("falls back to the API when the edge is unreachable", async () => {
+    vi.stubEnv("EDGE_URL", "http://edge/");
+    vi.stubGlobal("fetch", async (url: string) => {
+      if (url.startsWith("http://edge/")) throw new TypeError("fetch failed");
+      return Response.json({ status: "accepted", issues: [] });
+    });
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
+    expect([result.path, result.response.status, result.note]).toEqual(["direct", "accepted", "Edge unreachable; sent to the API directly"]);
   });
 });
+
 
 describe("/api/load", () => {
   it("batches payloads and reports latency and status counts", async () => {
@@ -198,11 +201,3 @@ describe("freshDevice", () => {
   });
 });
 
-describe("meetsExpectation", () => {
-  it("counts inserted sensor rows and tolerates a missing sensor result", () => {
-    const body = { status: "accepted", readings: [{ sensor: { outcome: "inserted" } }, { location: { outcome: "inserted" } }] };
-    expect(meetsExpectation({ http: [200], inserted: 1 }, 200, body)).toBe(true);
-    expect(meetsExpectation({ http: [200], inserted: 2 }, 200, body)).toBe(false);
-    expect(meetsExpectation({ http: [400] }, 400, "not json")).toBe(true);
-  });
-});

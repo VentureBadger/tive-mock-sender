@@ -44,12 +44,6 @@ describe("scenarios", () => {
     expect(a.body).toBe(b.body);
   });
 
-  it("teleport moves one device across the continent in 30 minutes", () => {
-    const [a, b] = scenario("teleport").build(9).map((s) => s.body as Record<string, unknown>);
-    expect(a.DeviceId).toBe(b.DeviceId);
-    expect((b.EntryTimeEpoch as number) - (a.EntryTimeEpoch as number)).toBe(30 * 60_000);
-  });
-
   it("invalid-json is not parseable", () => {
     const { body } = scenario("invalid-json").build(1)[0];
     expect(typeof body).toBe("string");
@@ -69,12 +63,22 @@ describe("scenarios", () => {
 });
 
 describe("meetsExpectation", () => {
-  const body = { status: "partial", issues: [{ code: "INVALID_COORDINATES" }] };
-  it("checks HTTP code, status and issue", () => {
-    expect(meetsExpectation({ http: [200], status: "partial", issue: "INVALID_COORDINATES" }, 200, body)).toBe(true);
-    expect(meetsExpectation({ http: [200], status: "accepted" }, 200, body)).toBe(false);
-    expect(meetsExpectation({ http: [422] }, 200, body)).toBe(false);
-    expect(meetsExpectation({ http: [200], issue: "NULL_ISLAND_COORDINATES" }, 200, body)).toBe(false);
-    expect(meetsExpectation({ http: [401] }, 401, null)).toBe(true);
+  const response = { status: "partial", issues: [{ code: "INVALID_COORDINATES" }] };
+  const direct = (http_status: number, body: unknown) => ({ http_status, path: "direct" as const, response: body as never });
+  const queued = (body: unknown) => ({ http_status: 202, path: "queue" as const, response: body as never });
+
+  it("checks HTTP code, status and issue of a direct answer", () => {
+    expect(meetsExpectation({ http: [200], status: "partial", issue: "INVALID_COORDINATES" }, direct(200, response))).toBe(true);
+    expect(meetsExpectation({ http: [200], status: "accepted" }, direct(200, response))).toBe(false);
+    expect(meetsExpectation({ http: [422] }, direct(200, response))).toBe(false);
+    expect(meetsExpectation({ http: [200], issue: "NULL_ISLAND_COORDINATES" }, direct(200, response))).toBe(false);
+    expect(meetsExpectation({ http: [401] }, direct(401, null))).toBe(true);
+  });
+
+  it("checks the stored event of a queued delivery instead of the 202", () => {
+    expect(meetsExpectation({ http: [200], status: "partial", issue: "INVALID_COORDINATES" }, queued(response))).toBe(true);
+    expect(meetsExpectation({ http: [400] }, queued({ status: "rejected", issues: [] }))).toBe(true);
+    expect(meetsExpectation({ http: [400] }, queued({ status: "accepted", issues: [] }))).toBe(false);
+    expect(meetsExpectation({ http: [200] }, queued({ status: "rejected", issues: [] }))).toBe(false);
   });
 });

@@ -14,7 +14,6 @@ export interface Issue {
   field?: string;
   message: string;
   value?: unknown;
-  reading_index?: number;
 }
 
 export interface RecordResult {
@@ -28,8 +27,7 @@ export interface IngestResponse {
   event_id: string;
   provider: string;
   status: IngestStatus;
-  duplicate_of?: string;
-  readings: { index: number; timestamp: number; sensor: RecordResult; location: RecordResult }[];
+  reading: { timestamp: number; sensor: RecordResult; location: RecordResult } | null;
   issues: Issue[];
 }
 
@@ -37,7 +35,7 @@ export interface BatchResponse {
   request_id: string;
   count: number;
   summary: Partial<Record<IngestStatus | "error", number>>;
-  results: (IngestResponse | { request_id: string; status: "error"; error: string; retry: true })[];
+  results: (IngestResponse | EventRow | { request_id: string; status: "error"; error: string; retry: true })[];
 }
 
 export interface ErrorResponse {

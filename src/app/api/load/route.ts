@@ -1,10 +1,11 @@
 import { generatePayload } from "@/lib/generator";
-import { isJsonRequest, sendToWebhook, type SendResult } from "@/lib/target";
+import { deliver, isJsonRequest, type SendResult } from "@/lib/target";
 
 export const maxDuration = 60;
 
 const MAX_COUNT = 300;
 const MAX_CONCURRENCY = 20;
+const STORED_STATUSES = ["accepted", "partial", "duplicate", "conflict"];
 
 function percentile(sorted: number[], p: number) {
   if (sorted.length === 0) return 0;
@@ -46,13 +47,14 @@ export async function POST(req: Request) {
     Array.from({ length: Math.min(concurrency, bodies.length) }, async () => {
       while (next < bodies.length) {
         const i = next++;
-        results[i] = await sendToWebhook(bodies[i]);
+        results[i] = await deliver(bodies[i]);
       }
     }),
   );
   const wallMs = performance.now() - started;
 
   const latencies = results.map((r) => r.latency_ms).sort((a, b) => a - b);
+  const captures = results.map((r) => r.capture_ms).sort((a, b) => a - b);
   let delivered = 0;
   const byHttp: Record<string, number> = {};
   const byStatus: Record<string, number> = {};
@@ -63,16 +65,15 @@ export async function POST(req: Request) {
     add(byHttp, r.http_status, 1);
     const body = r.response as { status?: string; summary?: Record<string, number> } | null;
     if (body?.summary) {
-      let notStored = 0;
       for (const [status, n] of Object.entries(body.summary)) {
         add(byStatus, status, n);
-        if (status === "rejected" || status === "error") notStored += n;
+        if (STORED_STATUSES.includes(status)) delivered += n;
       }
-      delivered += sizes[i] - notStored;
       return;
     }
-    if (r.http_status >= 200 && r.http_status < 300) delivered += sizes[i];
-    if (body?.status) add(byStatus, body.status, 1);
+    if (!body?.status) return;
+    add(byStatus, body.status, 1);
+    if (STORED_STATUSES.includes(body.status)) delivered += sizes[i];
   });
 
   return Response.json({
@@ -82,6 +83,8 @@ export async function POST(req: Request) {
     batch_size: batchSize,
     wall_ms: Math.round(wallMs),
     payloads_per_sec: Number(((delivered / wallMs) * 1000).toFixed(1)),
+    queued: results.filter((r) => r.path === "queue").length,
+    capture_ms: { p50: percentile(captures, 50), p95: percentile(captures, 95) },
     latency_ms: {
       min: latencies[0],
       p50: percentile(latencies, 50),
