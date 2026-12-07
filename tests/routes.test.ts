@@ -129,6 +129,12 @@ describe("/api/load seeds and throughput", () => {
     vi.stubGlobal("fetch", async () => Response.json({ error: "down" }, { status: 503 }));
     expect((await (await load(json("/api/load", { count: 5 }))).json()).payloads_per_sec).toBe(0);
   });
+
+  it("counts only stored batch items in the throughput", async () => {
+    vi.stubGlobal("fetch", async () => Response.json({ summary: { rejected: 3, error: 2 } }, { status: 207 }));
+    const stats = await (await load(json("/api/load", { count: 10, batchSize: 5 }))).json();
+    expect([stats.payloads_per_sec, stats.ingest_status]).toEqual([0, { rejected: 6, error: 4 }]);
+  });
 });
 
 describe("/api/load input", () => {

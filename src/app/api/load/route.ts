@@ -60,14 +60,19 @@ export async function POST(req: Request) {
     counts[key] = (counts[key] ?? 0) + n;
   };
   results.forEach((r, i) => {
-    if (r.http_status >= 200 && r.http_status < 300) delivered += sizes[i];
     add(byHttp, r.http_status, 1);
     const body = r.response as { status?: string; summary?: Record<string, number> } | null;
     if (body?.summary) {
-      for (const [status, n] of Object.entries(body.summary)) add(byStatus, status, n);
-    } else if (body?.status) {
-      add(byStatus, body.status, 1);
+      let notStored = 0;
+      for (const [status, n] of Object.entries(body.summary)) {
+        add(byStatus, status, n);
+        if (status === "rejected" || status === "error") notStored += n;
+      }
+      delivered += sizes[i] - notStored;
+      return;
     }
+    if (r.http_status >= 200 && r.http_status < 300) delivered += sizes[i];
+    if (body?.status) add(byStatus, body.status, 1);
   });
 
   return Response.json({
