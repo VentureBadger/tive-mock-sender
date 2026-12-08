@@ -1,6 +1,6 @@
 # Tive Mock Sender
 
-A web app that generates Tive webhook payloads, sends them to the [PAXAFE integration API](../paxafe-integration-api), and shows what the API did with them.
+A web app that generates Tive webhook payloads, sends them to the [PAXAFE integration API](https://github.com/VentureBadger/paxafe-integration-api), and shows what the API did with them.
 
 - Stack: TypeScript and Next.js 16 on Vercel. No database: everything it shows is read back from the integration API.
 - The integration API is Python. `src/lib/api-types.ts` types its responses (ingest result, error, events page), and the UI and the scenario checks read them through those types.
@@ -38,7 +38,7 @@ Each scenario run uses a new, never-seen device, so scenarios can't interfere wi
 ## Run locally
 
 ```bash
-npm install
+npm ci
 cp .env.example .env.local   # INTEGRATION_API_URL=http://localhost:3100, INTEGRATION_API_KEY=<key scoped to Tive>, optional EDGE_URL
 npm run dev -- -p 3200
 ```
