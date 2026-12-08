@@ -39,7 +39,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
   const [editorLabel, setEditorLabel] = useState(samples.payloads[0].name);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [viaEdge, setViaEdge] = useState(false);
+  const [viaEdge, setViaEdge] = useState(edgeUrl !== null);
   const [health, setHealth] = useState<"unknown" | "ok" | "down">("unknown");
   const [events, setEvents] = useState<EventRow[]>([]);
   const [eventsError, setEventsError] = useState<string | null>(null);
