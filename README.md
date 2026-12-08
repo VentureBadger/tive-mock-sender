@@ -33,7 +33,7 @@ Each scenario run uses a new, never-seen device, so scenarios can't interfere wi
 - Bodies are sent verbatim. The editor sends exactly what you type, invalid JSON included, so the API's error handling can be tested.
 - Repeatable data. The generator uses a seeded PRNG (mulberry32), so a seed always produces the same payloads. Values stay consistent with each other: `Temperature` sits on Tive's 1/16 °C grid with a matching Fahrenheit value, accuracy matches location method, battery only drains, and timestamps have whole-second resolution like Tive's.
 - Load is measured server-side, not through the user's browser. Through the edge, latency runs until each payload is stored.
-- Password-protected when deployed. With `SENDER_PASSWORD` set, `src/proxy.ts` requires HTTP Basic auth on every page and route (compared in constant time); on Vercel the app refuses to run without it. Otherwise anyone with the URL could read every stored payload through the proxy, or flood the API through the load test using the sender's key. The sender's POST routes also require `Content-Type: application/json`, which a cross-site form can't send.
+- Password-protected when deployed. With `SENDER_PASSWORD` set, `src/proxy.ts` requires HTTP Basic auth on every page and route: user name `SENDER_USERNAME` (default `paxafe`) and that password, both compared in constant time; on Vercel the app refuses to run without it. Otherwise anyone with the URL could read every stored payload through the proxy, or flood the API through the load test using the sender's key. The sender's POST routes also require `Content-Type: application/json`, which a cross-site form can't send.
 
 ## Run locally
 
@@ -48,7 +48,7 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 53 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+npm test          # 54 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
                   # each scenario contains exactly the defect it claims to;
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 npm run typecheck && npm run lint

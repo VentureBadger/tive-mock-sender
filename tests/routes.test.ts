@@ -194,13 +194,21 @@ describe("password gate", () => {
     expect(get().status).toBe(503);
   });
 
-  it("requires the password, with any user name", () => {
+  it("requires the user name and the password", () => {
     vi.stubEnv("SENDER_PASSWORD", "s3cret");
     expect(get().status).toBe(401);
     expect(get().headers.get("www-authenticate")).toMatch(/^Basic/);
-    expect(get(basic("any:wrong")).status).toBe(401);
+    expect(get(basic("paxafe:wrong")).status).toBe(401);
+    expect(get(basic("demo:s3cret")).status).toBe(401);
     expect(get("Basic !!!").status).toBe(401);
-    expect(get(basic("demo:s3cret")).status).toBe(200);
+    expect(get(basic("paxafe:s3cret")).status).toBe(200);
+  });
+
+  it("uses SENDER_USERNAME when set", () => {
+    vi.stubEnv("SENDER_PASSWORD", "s3cret");
+    vi.stubEnv("SENDER_USERNAME", "reviewer");
+    expect(get(basic("paxafe:s3cret")).status).toBe(401);
+    expect(get(basic("reviewer:s3cret")).status).toBe(200);
   });
 });
 
