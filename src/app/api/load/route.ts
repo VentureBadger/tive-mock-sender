@@ -30,7 +30,6 @@ export async function POST(req: Request) {
   if (count === null || concurrency === null) {
     return Response.json({ error: `count (1-${MAX_COUNT}) and concurrency (1-${MAX_CONCURRENCY}) must be whole numbers` }, { status: 400 });
   }
-  const viaEdge = input.viaEdge === true;
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
 
   const bodies: string[] = [];
@@ -48,7 +47,7 @@ export async function POST(req: Request) {
         const elapsed = performance.now() - started;
         if (elapsed > START_BUDGET_MS) return;
         const i = next++;
-        const result = await deliver(bodies[i], { viaEdge });
+        const result = await deliver(bodies[i]);
         results.push(result);
       }
     }),

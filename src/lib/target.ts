@@ -121,11 +121,11 @@ async function deliverViaQueue(body: string, edge: string, key: string): Promise
   return result;
 }
 
-export async function deliver(body: string, opts: { invalidKey?: boolean; viaEdge?: boolean } = {}): Promise<SendResult> {
+export async function deliver(body: string, opts: { invalidKey?: boolean } = {}): Promise<SendResult> {
   const { url, edge, key } = target();
   let apiKey = key;
   if (opts.invalidKey) apiKey = INVALID_KEY;
-  if (opts.viaEdge && edge) {
+  if (edge) {
     const viaQueue = await deliverViaQueue(body, edge, apiKey);
     if (viaQueue) return viaQueue;
     const direct = await timedPost(`${url}/api/webhook/tive`, body, apiKey);

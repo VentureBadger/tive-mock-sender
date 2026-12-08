@@ -85,12 +85,11 @@ describe("/api/send through the edge queue", () => {
 
   it("posts to the edge, then polls the API until the event is stored", async () => {
     edge("e1", (polls) => (polls < 2 ? [] : [{ request_id: "e1", status: "accepted", issues: [] }]));
-    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
     expect([result.http_status, result.path, result.response.status]).toEqual([202, "queue", "accepted"]);
   });
 
-  it("sends directly unless asked to use the edge", async () => {
-    vi.stubEnv("EDGE_URL", "http://edge/");
+  it("sends directly when no edge is configured", async () => {
     const urls: string[] = [];
     vi.stubGlobal("fetch", async (url: string) => {
       urls.push(url);
@@ -107,13 +106,13 @@ describe("/api/send through the edge queue", () => {
       urls.push(url);
       throw new DOMException("The operation timed out.", "TimeoutError");
     });
-    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
     expect([result.error, urls.length]).toEqual(["Timed out after 20s", 1]);
   });
 
   it("prefers the stored event over a duplicate", async () => {
     edge("e2", () => [{ status: "duplicate" }, { status: "accepted" }]);
-    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
     expect([result.error, result.response.status]).toEqual([undefined, "accepted"]);
   });
 
@@ -123,7 +122,7 @@ describe("/api/send through the edge queue", () => {
       if (url.startsWith("http://edge/")) throw new TypeError("fetch failed");
       return Response.json({ status: "accepted", issues: [] });
     });
-    const result = await (await send(json("/api/send", { body: "{}", viaEdge: true }))).json();
+    const result = await (await send(json("/api/send", { body: "{}" }))).json();
     expect([result.path, result.response.status, result.note]).toEqual(["direct", "accepted", "Edge unreachable; sent to the API directly"]);
   });
 });

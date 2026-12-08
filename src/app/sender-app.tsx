@@ -39,7 +39,6 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
   const [editorLabel, setEditorLabel] = useState(samples.payloads[0].name);
   const [log, setLog] = useState<LogEntry[]>([]);
   const [busy, setBusy] = useState<string | null>(null);
-  const [viaEdge, setViaEdge] = useState(edgeUrl !== null);
   const [health, setHealth] = useState<"unknown" | "ok" | "down">("unknown");
   const [events, setEvents] = useState<EventRow[]>([]);
   const [eventsError, setEventsError] = useState<string | null>(null);
@@ -79,7 +78,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
       const res = await fetch("/api/send", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ body, invalidKey: opts.invalidKey, viaEdge }),
+        body: JSON.stringify({ body, invalidKey: opts.invalidKey }),
       });
       if (res.ok) {
         result = (await res.json()) as SendResult;
@@ -148,11 +147,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
               {" · "}
               <button className="link" onClick={checkHealth}>recheck</button>
             </div>
-            {edgeUrl && (
-              <label className="muted small" title={edgeUrl}>
-                <input type="checkbox" checked={viaEdge} onChange={(e) => setViaEdge(e.target.checked)} /> Send through the edge queue
-              </label>
-            )}
+            {edgeUrl && <div className="muted small" title={edgeUrl}>Sending through the edge queue</div>}
           </div>
         </div>
       </header>
@@ -206,7 +201,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
               }
             />
           </div>
-          <div hidden={tab !== "load"}><LoadTab busy={busy !== null} run={run} viaEdge={viaEdge} /></div>
+          <div hidden={tab !== "load"}><LoadTab busy={busy !== null} run={run} /></div>
 
           {tab === "samples" && (
             <div className="editor">
