@@ -10,18 +10,34 @@ interface StoredDetail {
 export function StoredEvent({ eventId, startOpen = false }: { eventId: string; startOpen?: boolean }) {
   const [detail, setDetail] = useState<StoredDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
 
   async function load() {
-    if (detail) return;
-    const qs = new URLSearchParams({ path: `events/${eventId}` });
-    const res = await fetch(`/api/proxy?${qs}`, { cache: "no-store" });
-    const body = await res.json();
-    if (!res.ok) {
-      setError(body.message ?? `HTTP ${res.status}`);
-      return;
-    }
+    if (detail || loading) return;
+    setLoading(true);
     setError(null);
-    setDetail(body as StoredDetail);
+    try {
+      const qs = new URLSearchParams({ path: `events/${eventId}` });
+      const res = await fetch(`/api/proxy?${qs}`, { cache: "no-store" });
+      const text = await res.text();
+      let body: { message?: string; error?: string } = {};
+      try {
+        body = JSON.parse(text);
+      } catch {
+        body = {};
+      }
+      if (!res.ok) {
+        let reason = body.message ?? body.error;
+        if (!reason) reason = `HTTP ${res.status}`;
+        setError(reason);
+        return;
+      }
+      setDetail(body as unknown as StoredDetail);
+    } catch (err) {
+      setError((err as Error).message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   function onToggle(open: boolean) {
@@ -38,7 +54,7 @@ export function StoredEvent({ eventId, startOpen = false }: { eventId: string; s
     <details open={startOpen} onToggle={(e) => onToggle(e.currentTarget.open)}>
       <summary className="small muted">stored in the database</summary>
       {error && <div className="fail small">{error}</div>}
-      {!detail && !error && <div className="small muted">Loading…</div>}
+      {loading && <div className="small muted">Loading…</div>}
       {detail && (
         <div className="io">
           <div>
