@@ -26,23 +26,19 @@ export async function POST(req: Request) {
   const input = (await req.json().catch(() => null)) ?? {};
   const count = int(input.count, 50, MAX_COUNT);
   const concurrency = int(input.concurrency, 5, MAX_CONCURRENCY);
-  const batchSize = int(input.batchSize, 1, 100);
-  if (count === null || concurrency === null || batchSize === null) {
-    return Response.json({ error: `count (1-${MAX_COUNT}), concurrency (1-${MAX_CONCURRENCY}) and batchSize (1-100) must be whole numbers` }, { status: 400 });
+  if (count === null || concurrency === null) {
+    return Response.json({ error: `count (1-${MAX_COUNT}) and concurrency (1-${MAX_CONCURRENCY}) must be whole numbers` }, { status: 400 });
   }
   const viaEdge = input.viaEdge === true;
   const seed = crypto.getRandomValues(new Uint32Array(1))[0];
 
-  const payloads = Array.from({ length: count }, (_, i) => generatePayload(seed + i));
   const bodies: string[] = [];
-  const sizes: number[] = [];
-  for (let i = 0; i < payloads.length; i += batchSize) {
-    const chunk = payloads.slice(i, i + batchSize);
-    bodies.push(JSON.stringify(batchSize === 1 ? chunk[0] : chunk));
-    sizes.push(chunk.length);
+  for (let i = 0; i < count; i++) {
+    const payload = generatePayload(seed + i);
+    bodies.push(JSON.stringify(payload));
   }
 
-  const sent: { result: SendResult; size: number }[] = [];
+  const results: SendResult[] = [];
   let next = 0;
   const started = performance.now();
   await Promise.all(
@@ -52,15 +48,11 @@ export async function POST(req: Request) {
         if (elapsed > START_BUDGET_MS) return;
         const i = next++;
         const result = await deliver(bodies[i], { viaEdge });
-        sent.push({ result, size: sizes[i] });
+        results.push(result);
       }
     }),
   );
   const wallMs = performance.now() - started;
-  const results: SendResult[] = [];
-  for (const s of sent) {
-    results.push(s.result);
-  }
 
   const latencies = results.map((r) => r.latency_ms).sort((a, b) => a - b);
   const captures: number[] = [];
@@ -74,27 +66,19 @@ export async function POST(req: Request) {
   const add = (counts: Record<string, number>, key: string | number, n: number) => {
     counts[key] = (counts[key] ?? 0) + n;
   };
-  sent.forEach(({ result: r, size }) => {
+  for (const r of results) {
     add(byHttp, r.http_status, 1);
-    const body = r.response as { status?: string; summary?: Record<string, number> } | null;
-    if (body?.summary) {
-      for (const [status, n] of Object.entries(body.summary)) {
-        add(byStatus, status, n);
-        if (PROCESSED_STATUSES.includes(status)) delivered += n;
-      }
-      return;
-    }
-    if (!body?.status) return;
+    const body = r.response as { status?: string } | null;
+    if (!body?.status) continue;
     add(byStatus, body.status, 1);
-    if (PROCESSED_STATUSES.includes(body.status)) delivered += size;
-  });
+    if (PROCESSED_STATUSES.includes(body.status)) delivered += 1;
+  }
 
   return Response.json({
     payloads: count,
     requests: results.length,
     not_sent: bodies.length - results.length,
     concurrency,
-    batch_size: batchSize,
     wall_ms: Math.round(wallMs),
     payloads_per_sec: Number(((delivered / wallMs) * 1000).toFixed(1)),
     queued: captures.length,

@@ -195,10 +195,11 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
           <div hidden={tab !== "journey"}>
             <JourneyTab
               busy={busy !== null}
-              onSend={(payloads, asBatch, label) =>
+              onSend={(payloads, label) =>
                 run("journey", async () => {
-                  if (asBatch) await send(`${label} (batch of ${payloads.length})`, JSON.stringify(payloads));
-                  else for (const [i, p] of payloads.entries()) await send(`${label} ${i + 1}/${payloads.length}`, JSON.stringify(p));
+                  for (const [i, p] of payloads.entries()) {
+                    await send(`${label} ${i + 1}/${payloads.length}`, JSON.stringify(p));
+                  }
                 })
               }
             />

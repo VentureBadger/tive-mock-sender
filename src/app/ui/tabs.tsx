@@ -54,7 +54,7 @@ export function ScenariosTab({ scenarios, busy, onRun, onRunAll }: { scenarios: 
   );
 }
 
-export function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: TivePayload[], asBatch: boolean, label: string) => void }) {
+export function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: TivePayload[], label: string) => void }) {
   const [device, setDevice] = useState(FLEET[1].imei);
   const [from, setFrom] = useState(2);
   const [to, setTo] = useState(5);
@@ -62,7 +62,6 @@ export function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: TivePa
   const [readings, setReadings] = useState(12);
   const [intervalMin, setIntervalMin] = useState(30);
   const [excursion, setExcursion] = useState(10);
-  const [asBatch, setAsBatch] = useState(false);
 
   const send = () => {
     const d = FLEET.find((x) => x.imei === device)!;
@@ -75,7 +74,7 @@ export function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: TivePa
       intervalMin: clamp(intervalMin, 1, 1440),
       excursionRate: clamp(excursion, 0, 100) / 100,
     });
-    onSend(payloads, asBatch, `${d.name} ${PLACES[from].name} → ${PLACES[to].name}`);
+    onSend(payloads, `${d.name} ${PLACES[from].name} → ${PLACES[to].name}`);
   };
 
   return (
@@ -89,10 +88,6 @@ export function JourneyTab({ busy, onSend }: { busy: boolean; onSend: (p: TivePa
         <NumberField label="Readings" value={readings} min={1} max={100} onChange={setReadings} />
         <NumberField label="Interval (min)" value={intervalMin} min={1} max={1440} onChange={setIntervalMin} />
         <NumberField label="Excursion rate (%)" value={excursion} min={0} max={100} onChange={setExcursion} />
-        <label className="check">
-          <input type="checkbox" checked={asBatch} onChange={(e) => setAsBatch(e.target.checked)} />
-          Send as one batch request
-        </label>
       </div>
       <button className="primary" disabled={busy} onClick={send}>Generate & send journey</button>
     </div>
@@ -115,7 +110,6 @@ const tally = (counts: Record<string, number>) => Object.entries(counts).map(([k
 export function LoadTab({ busy, run, viaEdge }: { busy: boolean; run: (label: string, work: () => Promise<void>) => void; viaEdge: boolean }) {
   const [count, setCount] = useState(100);
   const [concurrency, setConcurrency] = useState(10);
-  const [batchSize, setBatchSize] = useState(1);
   const [stats, setStats] = useState<LoadStats | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -125,7 +119,7 @@ export function LoadTab({ busy, run, viaEdge }: { busy: boolean; run: (label: st
       const res = await fetch("/api/load", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ count, concurrency, batchSize, viaEdge }),
+        body: JSON.stringify({ count, concurrency, viaEdge }),
       });
       if (res.ok) setStats(await res.json());
       else setError(`HTTP ${res.status}`);
@@ -137,7 +131,6 @@ export function LoadTab({ busy, run, viaEdge }: { busy: boolean; run: (label: st
       <div className="form">
         <NumberField label="Payloads (≤300)" value={count} min={1} max={300} onChange={setCount} />
         <NumberField label="Concurrency (≤20)" value={concurrency} min={1} max={20} onChange={setConcurrency} />
-        <NumberField label="Payloads per request" value={batchSize} min={1} max={100} onChange={setBatchSize} />
       </div>
       <button className="primary" disabled={busy} onClick={start}>{busy ? "Running…" : "Run load test"}</button>
       {error && <p className="fail small">{error}</p>}

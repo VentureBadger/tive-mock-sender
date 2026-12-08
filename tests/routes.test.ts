@@ -89,24 +89,6 @@ describe("/api/send through the edge queue", () => {
     expect([result.http_status, result.path, result.response.status]).toEqual([202, "queue", "accepted"]);
   });
 
-  it("waits for every batch item under its own request id", async () => {
-    const polled = edge("b1", (_, polledId) => (polledId === "b1" ? [] : [{ status: "accepted", issues: [] }]));
-    const result = await (await send(json("/api/send", { body: "[{}, {}]", viaEdge: true }))).json();
-    expect([result.response.count, result.response.summary]).toEqual([2, { accepted: 2 }]);
-    expect(polled).toEqual(["b1", "b1:0", "b1:1"]);
-  });
-
-  it("shows a batch the API rejected as a whole under its own request id", async () => {
-    vi.stubEnv("EDGE_URL", "http://edge/");
-    vi.stubGlobal("fetch", async (url: string) => {
-      if (url === "http://edge/api/webhook/tive") return Response.json({ status: "queued" }, { status: 202, headers: { "x-request-id": "b2" } });
-      if (new URL(url).searchParams.get("request_id") === "b2") return Response.json({ events: [{ request_id: "b2", status: "rejected", issues: [] }] });
-      return Response.json({ events: [] });
-    });
-    const result = await (await send(json("/api/send", { body: '[{"x": 1e999}]', viaEdge: true }))).json();
-    expect([result.error, result.response.status]).toEqual([undefined, "rejected"]);
-  });
-
   it("sends directly unless asked to use the edge", async () => {
     vi.stubEnv("EDGE_URL", "http://edge/");
     const urls: string[] = [];
@@ -148,10 +130,10 @@ describe("/api/send through the edge queue", () => {
 
 
 describe("/api/load", () => {
-  it("batches payloads and reports latency and status counts", async () => {
-    const stats = await (await load(json("/api/load", { count: 10, concurrency: 3, batchSize: 4 }))).json();
-    expect([stats.requests, stats.http, stats.ingest_status]).toEqual([3, { 200: 3 }, { accepted: 3 }]);
-    expect(JSON.parse(calls[0].body)).toHaveLength(4);
+  it("sends one payload per request and reports latency and status counts", async () => {
+    const stats = await (await load(json("/api/load", { count: 10, concurrency: 3 }))).json();
+    expect([stats.requests, stats.http, stats.ingest_status]).toEqual([10, { 200: 10 }, { accepted: 10 }]);
+    expect(Array.isArray(JSON.parse(calls[0].body))).toBe(false);
   });
 });
 
@@ -166,16 +148,10 @@ describe("/api/load seeds and throughput", () => {
     vi.stubGlobal("fetch", async () => Response.json({ error: "down" }, { status: 503 }));
     expect((await (await load(json("/api/load", { count: 5 }))).json()).payloads_per_sec).toBe(0);
   });
-
-  it("counts only stored batch items in the throughput", async () => {
-    vi.stubGlobal("fetch", async () => Response.json({ summary: { rejected: 3, error: 2 } }, { status: 207 }));
-    const stats = await (await load(json("/api/load", { count: 10, batchSize: 5 }))).json();
-    expect([stats.payloads_per_sec, stats.ingest_status]).toEqual([0, { rejected: 6, error: 4 }]);
-  });
 });
 
 describe("/api/load input", () => {
-  it.each([{ count: 0 }, { count: 2.5 }, { concurrency: 21 }, { batchSize: "4" }])("rejects %j", async (data) => {
+  it.each([{ count: 0 }, { count: 2.5 }, { concurrency: 21 }])("rejects %j", async (data) => {
     expect((await load(json("/api/load", data))).status).toBe(400);
     expect(calls).toEqual([]);
   });

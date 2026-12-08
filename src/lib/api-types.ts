@@ -31,12 +31,6 @@ export interface IngestResponse {
   issues: Issue[];
 }
 
-export interface BatchResponse {
-  request_id: string;
-  count: number;
-  summary: Partial<Record<IngestStatus | "error", number>>;
-  results: (IngestResponse | EventRow | { request_id: string; status: "error"; error: string; retry: true })[];
-}
 
 export interface ErrorResponse {
   request_id?: string;
@@ -63,4 +57,4 @@ export interface EventsPage {
   next_cursor: string | null;
 }
 
-export type WebhookResponse = IngestResponse | BatchResponse | ErrorResponse;
+export type WebhookResponse = IngestResponse | ErrorResponse;

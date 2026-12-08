@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { BatchResponse, EventRow, EventsPage, WebhookResponse } from "./api-types";
+import type { EventRow, EventsPage, WebhookResponse } from "./api-types";
 
 export interface SendResult {
   http_status: number;
@@ -81,47 +81,14 @@ async function findEvent(url: string, key: string, requestId: string): Promise<E
   }
 }
 
-function batchLength(body: string): number | null {
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(body);
-  } catch {
-    return null;
-  }
-  if (!Array.isArray(parsed)) return null;
-  return parsed.length;
-}
-
-async function waitForEvents(requestId: string, itemCount: number, elapsed: () => number): Promise<EventRow | (EventRow | null)[] | null> {
+async function waitForEvent(requestId: string, elapsed: () => number): Promise<EventRow | null> {
   const { url, key } = target();
-  const items: (EventRow | null)[] = new Array(itemCount).fill(null);
   while (elapsed() < PROCESS_TIMEOUT_MS) {
-    const whole = await findEvent(url, key, requestId);
-    if (whole) return whole;
-    for (let i = 0; i < itemCount; i++) {
-      if (elapsed() >= PROCESS_TIMEOUT_MS) break;
-      if (!items[i]) items[i] = await findEvent(url, key, `${requestId}:${i}`);
-    }
-    if (itemCount > 0 && items.every((e) => e !== null)) return items;
+    const event = await findEvent(url, key, requestId);
+    if (event) return event;
     await new Promise((resolve) => setTimeout(resolve, POLL_MS));
   }
-  if (itemCount > 0) return items;
   return null;
-}
-
-function batchOf(requestId: string, events: (EventRow | null)[]): BatchResponse {
-  const results: BatchResponse["results"] = [];
-  const summary: BatchResponse["summary"] = {};
-  for (const event of events) {
-    if (event) {
-      results.push(event);
-      summary[event.status] = (summary[event.status] ?? 0) + 1;
-    } else {
-      results.push({ request_id: requestId, status: "error", error: "not processed in time", retry: true });
-      summary.error = (summary.error ?? 0) + 1;
-    }
-  }
-  return { request_id: requestId, count: events.length, summary, results };
 }
 
 async function deliverViaQueue(body: string, edge: string, key: string): Promise<SendResult | null> {
@@ -133,17 +100,10 @@ async function deliverViaQueue(body: string, edge: string, key: string): Promise
   if (captured.http_status !== 202 || !captured.request_id) return captured;
 
   const result: SendResult = { ...captured, path: "queue", capture_ms: captured.latency_ms };
-  const itemCount = batchLength(body) ?? 0;
-  const found = await waitForEvents(captured.request_id, itemCount, elapsed);
+  const found = await waitForEvent(captured.request_id, elapsed);
   result.latency_ms = elapsed();
-  let missing = found === null;
-  if (Array.isArray(found)) {
-    result.response = batchOf(captured.request_id, found);
-    missing = found.some((e) => e === null);
-  } else {
-    result.response = found;
-  }
-  if (missing) {
+  result.response = found;
+  if (found === null) {
     result.error = `Queued at the edge but not stored within ${PROCESS_TIMEOUT_MS / 1000} s; the API may be refusing it (see the edge logs)`;
   }
   return result;

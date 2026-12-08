@@ -10,7 +10,7 @@ export interface LogEntry extends SendResult {
   pass?: boolean;
 }
 
-type ResponseBody = Partial<IngestResponse & { summary: Record<string, number>; message: string }>;
+type ResponseBody = Partial<IngestResponse & { message: string }>;
 
 export const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
 
@@ -70,7 +70,6 @@ export function LogItem({ entry }: { entry: LogEntry }) {
       {entry.error && <div className="fail small">{entry.error}</div>}
       {entry.note && <div className="small muted">{entry.note}</div>}
       {body.message && !body.status && <div className="small">{body.message}</div>}
-      {body.summary && <div className="small muted">batch: {Object.entries(body.summary).map(([k, v]) => `${k} × ${v}`).join(" · ")}</div>}
       {body.reading && <div className="small muted">{readingSummary(body.reading)}</div>}
       {body.issues && body.issues.length > 0 && (
         <ul className="issues">
