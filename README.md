@@ -12,7 +12,7 @@ A web app that generates Tive webhook payloads, sends them to the [PAXAFE integr
 | Samples | The 13 payloads provided with the exercise, plus a random generated reading. Load one into the editor, edit it, send it, or send all 13 in order. |
 | Edge cases | 16 scenarios, each with the result a correct integration should give (HTTP code or stored status, and issue code). Results are checked automatically: ✓ expected / ✗ unexpected. |
 | Journey | A device from a simulated fleet (8 trackers, 10 US facilities, 4 temperature profiles: 2–8 °C, frozen, room temperature, LN2 cryo) travelling a lane at a chosen interval, with injected temperature excursions. Sent one at a time or as a single batch request. |
-| Load test | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99 (until stored, through the edge), how fast the edge answered, and counts by HTTP code and ingest status. |
+| Load test | Up to 300 payloads at up to 20 concurrent requests, optionally batched. Reports throughput, latency p50/p95/p99 (until stored, through the edge), how fast the edge answered, and counts by HTTP code and ingest status. It stops starting requests after 20 s, so a slow API still returns stats (`not_sent` counts the rest) inside the 60 s function limit. |
 
 Every result appears in the log with HTTP code, ingest status, whether it was queued, latency, issues, and the full request/response. The ingestion log panel reads `GET /api/events` back from the API, which confirms what was actually stored.
 

@@ -5,6 +5,7 @@ export const maxDuration = 60;
 
 const MAX_COUNT = 300;
 const MAX_CONCURRENCY = 20;
+const START_BUDGET_MS = 20_000;
 const PROCESSED_STATUSES = ["accepted", "partial", "duplicate", "conflict"];
 
 function percentile(sorted: number[], p: number) {
@@ -41,18 +42,25 @@ export async function POST(req: Request) {
     sizes.push(chunk.length);
   }
 
-  const results: SendResult[] = new Array(bodies.length);
+  const sent: { result: SendResult; size: number }[] = [];
   let next = 0;
   const started = performance.now();
   await Promise.all(
     Array.from({ length: Math.min(concurrency, bodies.length) }, async () => {
       while (next < bodies.length) {
+        const elapsed = performance.now() - started;
+        if (elapsed > START_BUDGET_MS) return;
         const i = next++;
-        results[i] = await deliver(bodies[i], { viaEdge });
+        const result = await deliver(bodies[i], { viaEdge });
+        sent.push({ result, size: sizes[i] });
       }
     }),
   );
   const wallMs = performance.now() - started;
+  const results: SendResult[] = [];
+  for (const s of sent) {
+    results.push(s.result);
+  }
 
   const latencies = results.map((r) => r.latency_ms).sort((a, b) => a - b);
   const captures: number[] = [];
@@ -66,7 +74,7 @@ export async function POST(req: Request) {
   const add = (counts: Record<string, number>, key: string | number, n: number) => {
     counts[key] = (counts[key] ?? 0) + n;
   };
-  results.forEach((r, i) => {
+  sent.forEach(({ result: r, size }) => {
     add(byHttp, r.http_status, 1);
     const body = r.response as { status?: string; summary?: Record<string, number> } | null;
     if (body?.summary) {
@@ -78,12 +86,13 @@ export async function POST(req: Request) {
     }
     if (!body?.status) return;
     add(byStatus, body.status, 1);
-    if (PROCESSED_STATUSES.includes(body.status)) delivered += sizes[i];
+    if (PROCESSED_STATUSES.includes(body.status)) delivered += size;
   });
 
   return Response.json({
     payloads: count,
-    requests: bodies.length,
+    requests: results.length,
+    not_sent: bodies.length - results.length,
     concurrency,
     batch_size: batchSize,
     wall_ms: Math.round(wallMs),
