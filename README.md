@@ -14,7 +14,7 @@ A web app that generates Tive webhook payloads, sends them to the [PAXAFE integr
 | Journey | A device from a simulated fleet (8 trackers, 10 US facilities, 4 temperature profiles: 2–8 °C, frozen, room temperature, LN2 cryo) travelling a lane at a chosen interval, with injected temperature excursions. Each reading is sent as its own request. |
 | Load test | Up to 300 payloads at up to 20 concurrent requests, one payload per request. Reports throughput, latency p50/p95/p99 (until stored, through the edge), how fast the edge answered, and counts by HTTP code and ingest status. It stops starting requests after 20 s, so a slow API still returns stats (`not_sent` counts the rest) inside the 60 s function limit. |
 
-Every result appears in the log with HTTP code, ingest status, whether it was queued, latency, issues, and the full request/response. The ingestion log panel reads `GET /api/events` back from the API, which confirms what was actually stored.
+Every result appears in the log with HTTP code, ingest status, latency, issues, and the full request/response. A queued send also shows how fast the edge answered and when the queue consumer stored it. Under each result, and on any row of the ingestion log (which reads `GET /api/events` back from the API), "stored in the database" opens `GET /api/events/{id}`: the raw payload as received next to the PAXAFE sensor and location records that were written.
 
 ### Edge-case scenarios
 
@@ -48,7 +48,7 @@ Start the integration API first (see its README). Its quick start creates `pxf_l
 ## Tests
 
 ```bash
-npm test          # 54 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
+npm test          # 60 tests: generator output passes tive-incoming-schema.json (300 seeds), is deterministic and consistent;
                   # each scenario contains exactly the defect it claims to;
                   # the routes: JSON-only POSTs, input limits, proxy allowlist, password protection
 npm run typecheck && npm run lint

@@ -1,6 +1,9 @@
 import { countBy, type EventRow, type IngestResponse, type Issue } from "@/lib/api-types";
 import type { Expectation } from "@/lib/scenarios";
+import { queueTiming, storedEventId } from "@/lib/stored";
 import type { SendResult } from "@/lib/target";
+import { useState } from "react";
+import { StoredEvent } from "./stored-event";
 
 export interface LogEntry extends SendResult {
   id: number;
@@ -67,6 +70,8 @@ function expectationText(e?: Expectation) {
 
 export function LogItem({ entry }: { entry: LogEntry }) {
   const body = responseBody(entry.response);
+  const timing = queueTiming(entry);
+  const eventId = storedEventId(entry);
   return (
     <li className="entry">
       <div className="entry-head">
@@ -74,13 +79,14 @@ export function LogItem({ entry }: { entry: LogEntry }) {
         {body.status && <span className={`badge status-${body.status}`}>{body.status}</span>}
         <span className="entry-label">{entry.label}</span>
         {entry.path === "queue" && <span className="badge">queued</span>}
-        <span className="muted small nowrap">{entry.latency_ms} ms</span>
+        {!timing && <span className="muted small nowrap">{entry.latency_ms} ms</span>}
         {entry.pass !== undefined && (
           <span className={entry.pass ? "pass small nowrap" : "fail small nowrap"} title={expectationText(entry.expect)}>
             {entry.pass ? "✓ expected" : "✗ unexpected"}
           </span>
         )}
       </div>
+      {timing && <div className="small muted">{timing}</div>}
       {entry.error && <div className="fail small">{entry.error}</div>}
       {entry.note && <div className="small muted">{entry.note}</div>}
       {body.message && !body.status && <div className="small">{body.message}</div>}
@@ -103,6 +109,7 @@ export function LogItem({ entry }: { entry: LogEntry }) {
           <pre>{pretty(entry.response)}</pre>
         </div>
       </details>
+      {eventId && <StoredEvent key={eventId} eventId={eventId} />}
     </li>
   );
 }
@@ -119,9 +126,17 @@ function codeSummary(issues: Issue[]) {
 }
 
 export function EventsTable({ events }: { events: EventRow[] }) {
+  const [selected, setSelected] = useState<string | null>(null);
   if (events.length === 0) return <p className="muted small">No events yet.</p>;
+
+  function toggle(id: string) {
+    if (selected === id) setSelected(null);
+    else setSelected(id);
+  }
+
   return (
     <div className="table-wrap">
+      <p className="muted small">Click a row to see what was stored for it.</p>
       <table>
         <thead>
           <tr>
@@ -130,7 +145,7 @@ export function EventsTable({ events }: { events: EventRow[] }) {
         </thead>
         <tbody>
           {events.map((e) => (
-            <tr key={e.id}>
+            <tr key={e.id} className="clickable" onClick={() => toggle(e.id)}>
               <td className="nowrap">{new Date(e.received_at).toLocaleTimeString()}</td>
               <td className="small">{e.provider}</td>
               <td><span className={`badge status-${e.status}`}>{e.status}</span></td>
@@ -142,6 +157,7 @@ export function EventsTable({ events }: { events: EventRow[] }) {
           ))}
         </tbody>
       </table>
+      {selected && <StoredEvent key={selected} eventId={selected} startOpen />}
     </div>
   );
 }
