@@ -137,15 +137,21 @@ function fix(rng: Rng, lat: number, lng: number, address: string | null) {
   const [minMeters, maxMeters] = METHOD_ACCURACY_M[method];
   const meters = rng.int(minMeters, maxMeters);
   const jitter = meters / 111_000;
+  const latitude = r(lat + rng.gauss(0, jitter / 2), 6);
+  const longitude = r(lng + rng.gauss(0, jitter / 2), 6);
+  let towers = 0;
+  if (method !== "gps") towers = rng.int(1, 4);
+  let wifiPoints = 0;
+  if (method === "wifi") wifiPoints = rng.int(3, 9);
   return {
-    Latitude: r(lat + rng.gauss(0, jitter / 2), 6),
-    Longitude: r(lng + rng.gauss(0, jitter / 2), 6),
+    Latitude: latitude,
+    Longitude: longitude,
     FormattedAddress: address,
     LocationMethod: method,
     Accuracy: { Meters: meters, Kilometers: r(meters / 1000, 3), Miles: r(meters / 1609.344, 3) },
     GeolocationSourceName: METHOD_SOURCE[method],
-    CellTowerUsedCount: method === "gps" ? 0 : rng.int(1, 4),
-    WifiAccessPointUsedCount: method === "wifi" ? rng.int(3, 9) : 0,
+    CellTowerUsedCount: towers,
+    WifiAccessPointUsedCount: wifiPoints,
   };
 }
 
@@ -210,7 +216,8 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
     if (i === 0) address = from.address;
     else if (i === count - 1) address = to.address;
 
-    const excursion = !atEnd && rng.chance(excursionRate) ? rng.float(6, 12) : 0;
+    let excursion = 0;
+    if (!atEnd && rng.chance(excursionRate)) excursion = rng.float(6, 12);
     const ambient = rng.gauss(profile.target, profile.sd) + excursion;
     const probe = ambient + rng.gauss(-0.15, 0.1);
     battery = Math.max(1, battery - rng.int(0, 1));
@@ -219,17 +226,31 @@ export function generateJourney(opts: JourneyOptions = {}): TivePayload[] {
     let estimation = "N/A";
     if (battery > 60) estimation = "Weeks";
     else if (battery > 20) estimation = "Days";
+    let probeTemperature = null;
+    if (profile.probe) {
+      const probeC = r(probe, 3);
+      probeTemperature = { Celsius: probeC, Fahrenheit: toF(probeC) };
+    }
+    const cellular = signal(rng);
+    const humidityRaw = rng.gauss(45, 8);
+    const humidity = Math.min(95, Math.max(5, humidityRaw));
+    const accel = accelerometer(rng);
+    let lux = 0;
+    if (atEnd && rng.chance(0.5)) {
+      const luxRaw = rng.float(50, 400);
+      lux = r(luxRaw, 1);
+    }
 
     const payload: TivePayload = {
       EntityName: device.name,
       EntryTimeEpoch: ts,
       EntryTimeUtc: new Date(ts).toISOString().replace(/\.\d{3}Z$/, "Z"),
-      Cellular: signal(rng),
+      Cellular: cellular,
       Temperature: { Celsius: celsius, Fahrenheit: toF(celsius) },
-      ProbeTemperature: profile.probe ? { Celsius: r(probe, 3), Fahrenheit: toF(r(probe, 3)) } : null,
-      Humidity: { Percentage: r(Math.min(95, Math.max(5, rng.gauss(45, 8))), 1) },
-      Accelerometer: accelerometer(rng),
-      Light: { Lux: atEnd && rng.chance(0.5) ? r(rng.float(50, 400), 1) : 0 },
+      ProbeTemperature: probeTemperature,
+      Humidity: { Percentage: r(humidity, 1) },
+      Accelerometer: accel,
+      Light: { Lux: lux },
       Battery: { Percentage: battery, Estimation: estimation, IsCharging: false },
       Shipment: shipment,
       AccountId: device.accountId,

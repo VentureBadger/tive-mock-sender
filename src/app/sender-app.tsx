@@ -70,7 +70,7 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
   }, [eventFilter, refreshes]);
 
   useEffect(() => {
-    probeHealth().then(setHealth);
+    checkHealth();
   }, []);
 
   async function send(label: string, body: string, opts: { invalidKey?: boolean; expect?: Expectation } = {}) {
@@ -110,8 +110,10 @@ export default function SenderApp({ targetUrl, keyConfigured, edgeUrl }: { targe
   }
 
   async function runScenario(s: Scenario) {
-    for (const step of s.build(Date.now() + Math.floor(Math.random() * 1e6))) {
-      const body = typeof step.body === "string" ? step.body : JSON.stringify(step.body);
+    const seed = Date.now() + Math.floor(Math.random() * 1e6);
+    for (const step of s.build(seed)) {
+      let body = step.body;
+      if (typeof body !== "string") body = JSON.stringify(body);
       await send(`${s.label}: ${step.label}`, body, { invalidKey: step.invalidKey, expect: step.expect });
     }
   }

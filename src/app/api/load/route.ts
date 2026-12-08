@@ -1,4 +1,5 @@
 import { generatePayload } from "@/lib/generator";
+import { countBy } from "@/lib/api-types";
 import { deliver, isJsonRequest, type SendResult } from "@/lib/target";
 
 export const maxDuration = 60;
@@ -61,18 +62,18 @@ export async function POST(req: Request) {
   }
   captures.sort((a, b) => a - b);
   let delivered = 0;
-  const byHttp: Record<string, number> = {};
-  const byStatus: Record<string, number> = {};
-  const add = (counts: Record<string, number>, key: string | number, n: number) => {
-    counts[key] = (counts[key] ?? 0) + n;
-  };
+  const httpCodes: string[] = [];
+  const statuses: string[] = [];
+  const errors: string[] = [];
   for (const r of results) {
-    add(byHttp, r.http_status, 1);
+    httpCodes.push(String(r.http_status));
+    if (r.error && errors.length < 5) errors.push(r.error);
     const body = r.response as { status?: string } | null;
     if (!body?.status) continue;
-    add(byStatus, body.status, 1);
+    statuses.push(body.status);
     if (PROCESSED_STATUSES.includes(body.status)) delivered += 1;
   }
+  const perSecond = (delivered / wallMs) * 1000;
 
   return Response.json({
     payloads: count,
@@ -80,7 +81,7 @@ export async function POST(req: Request) {
     not_sent: bodies.length - results.length,
     concurrency,
     wall_ms: Math.round(wallMs),
-    payloads_per_sec: Number(((delivered / wallMs) * 1000).toFixed(1)),
+    payloads_per_sec: Number(perSecond.toFixed(1)),
     queued: captures.length,
     capture_ms: { p50: percentile(captures, 50), p95: percentile(captures, 95) },
     latency_ms: {
@@ -90,8 +91,8 @@ export async function POST(req: Request) {
       p99: percentile(latencies, 99),
       max: latencies[latencies.length - 1],
     },
-    http: byHttp,
-    ingest_status: byStatus,
-    errors: results.filter((r) => r.error).slice(0, 5).map((r) => r.error),
+    http: countBy(httpCodes),
+    ingest_status: countBy(statuses),
+    errors,
   });
 }

@@ -1,3 +1,8 @@
+function selectedValue<T extends string | number>(text: string, current: T): T {
+  if (typeof current === "number") return Number(text) as T;
+  return text as T;
+}
+
 export function Select<T extends string | number>({
   label,
   value,
@@ -12,7 +17,7 @@ export function Select<T extends string | number>({
   return (
     <label>
       {label}
-      <select value={value} onChange={(e) => onChange((typeof value === "number" ? Number(e.target.value) : e.target.value) as T)}>
+      <select value={value} onChange={(e) => onChange(selectedValue(e.target.value, value))}>
         {options.map(([v, text]) => (
           <option key={v} value={v}>
             {text}
@@ -33,7 +38,10 @@ export function NumberField({ label, value, min, max, onChange }: { label: strin
 }
 
 export function clamp(n: number, min: number, max: number) {
-  return Math.min(Math.max(Number.isFinite(n) ? n : min, min), max);
+  if (!Number.isFinite(n)) return min;
+  if (n < min) return min;
+  if (n > max) return max;
+  return n;
 }
 
 export function Stat({ label, value }: { label: string; value: string }) {

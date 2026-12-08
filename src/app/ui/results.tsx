@@ -12,7 +12,21 @@ export interface LogEntry extends SendResult {
 
 type ResponseBody = Partial<IngestResponse & { message: string }>;
 
-export const pretty = (v: unknown) => (typeof v === "string" ? v : JSON.stringify(v, null, 2));
+export function pretty(v: unknown) {
+  if (typeof v === "string") return v;
+  return JSON.stringify(v, null, 2);
+}
+
+function responseBody(response: unknown): ResponseBody {
+  if (response && typeof response === "object") return response as ResponseBody;
+  return {};
+}
+
+function readingTime(readingAt: string | null) {
+  if (!readingAt) return "—";
+  const iso = new Date(readingAt).toISOString();
+  return iso.replace(".000Z", "Z");
+}
 
 export function parseOrRaw(s: string): unknown {
   try {
@@ -43,7 +57,7 @@ function readingSummary(reading: NonNullable<ResponseBody["reading"]>) {
   return `sensor: ${reading.sensor.outcome} · location: ${reading.location.outcome}`;
 }
 
-export function expectationText(e?: Expectation) {
+function expectationText(e?: Expectation) {
   if (!e) return "";
   const parts = [`HTTP ${e.http.join("/")}`];
   if (e.status) parts.push(`status ${e.status}`);
@@ -52,7 +66,7 @@ export function expectationText(e?: Expectation) {
 }
 
 export function LogItem({ entry }: { entry: LogEntry }) {
-  const body = (entry.response && typeof entry.response === "object" ? entry.response : {}) as ResponseBody;
+  const body = responseBody(entry.response);
   return (
     <li className="entry">
       <div className="entry-head">
@@ -94,9 +108,14 @@ export function LogItem({ entry }: { entry: LogEntry }) {
 }
 
 function codeSummary(issues: Issue[]) {
-  return Object.entries(countBy(issues.map((i) => i.code)))
-    .map(([code, n]) => (n > 1 ? `${code} ×${n}` : code))
-    .join(", ");
+  const codes = issues.map((i) => i.code);
+  const counts = countBy(codes);
+  const parts: string[] = [];
+  for (const [code, n] of Object.entries(counts)) {
+    if (n > 1) parts.push(`${code} ×${n}`);
+    else parts.push(code);
+  }
+  return parts.join(", ");
 }
 
 export function EventsTable({ events }: { events: EventRow[] }) {
@@ -116,7 +135,7 @@ export function EventsTable({ events }: { events: EventRow[] }) {
               <td className="small">{e.provider}</td>
               <td><span className={`badge status-${e.status}`}>{e.status}</span></td>
               <td className="nowrap">{e.device_name ?? "—"} <span className="muted small">{e.device_imei ?? ""}</span></td>
-              <td className="nowrap small">{e.reading_at ? new Date(e.reading_at).toISOString().replace(".000Z", "Z") : "—"}</td>
+              <td className="nowrap small">{readingTime(e.reading_at)}</td>
               <td className="small">{codeSummary(e.issues) || "—"}</td>
               <td className="small">{e.processing_ms ?? ""}</td>
             </tr>

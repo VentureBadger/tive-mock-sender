@@ -12,5 +12,6 @@ export async function POST(req: Request) {
   }
   if (input.body.length > MAX_BODY_CHARS) return Response.json({ error: "body too large (1 MB max)" }, { status: 413 });
   const opts = { invalidKey: input.invalidKey === true, viaEdge: input.viaEdge === true };
-  return Response.json(await deliver(input.body, opts));
+  const result = await deliver(input.body, opts);
+  return Response.json(result);
 }
